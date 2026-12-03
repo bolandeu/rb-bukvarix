@@ -19,19 +19,19 @@ def lsi(
     ),
     top_pos: int = typer.Option(10, "--top-pos", help="Глубина топа выдачи для поиска связанных фраз."),
     limit: int = typer.Option(30, "--limit", help="Сколько LSI-лемм или n-грамм вернуть."),
-    ngram: int = typer.Option(1, "--ngram", help="Размер n-граммы: 1 (слова), 2 (биграммы), 3 (триграммы)."),
+    ngram: int = typer.Option(1, "--ngram", help="Размер n-граммы >= 1 (1 — слова, 2 — биграммы, 3 — триграммы, …)."),
     include_seed: bool = typer.Option(False, "--include-seed", help="Включить в вывод леммы самой исходной фразы."),
     csv_path: Path | None = typer.Option(None, "--csv", help="Сохранить результаты в CSV вместо печати."),
     json_output: bool = output.JsonOption,
     quiet: bool = output.QuietOption,
     verbose: bool = output.VerboseOption,
 ) -> None:
-    """Тематические LSI-слова, биграммы и триграммы (TF-IDF) по фразам с общим топом выдачи.
+    """Тематические LSI-слова и n-граммы (TF-IDF) по фразам с общим топом выдачи.
 
     Собирает фразы, делящие топ-10 с исходным запросом, лемматизирует их через
-    words и взвешивает каждую лемму или n-грамму (--ngram 1|2|3) по глобальной
-    частоте в lemma_postings (отсекает общие слова вроде «купить/цена» и
-    поднимает лексику ниши). Требует ClickHouse.
+    words и взвешивает каждую лемму или n-грамму (--ngram N, где N >= 1) по
+    глобальной частоте в lemma_postings (отсекает общие слова вроде
+    «купить/цена» и поднимает лексику ниши). Требует ClickHouse.
 
     Example: {cli} lsi "растаможка авто" --ngram 2 --limit 25 --json
     """

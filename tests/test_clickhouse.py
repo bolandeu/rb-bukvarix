@@ -739,7 +739,111 @@ def test_lsi_cli(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     human = invoke("lsi", "растаможка авто")
     assert human.exit_code == 0 and "пошлина" in plain(human.stdout)
 
-    # Bigrams
+    # Bigrams + 4-grams
     code_bi, data_bi = invoke_json("lsi", "растаможка авто", "--ngram", "2", "--limit", "10")
     assert code_bi == 0 and data_bi["ngram"] == 2
     assert any(" " in r["lemma"] for r in data_bi["results"])
+
+    code_4, data_4 = invoke_json("lsi", "растаможка авто", "--ngram", "4", "--limit", "10")
+    assert code_4 == 0 and data_4["ngram"] == 4
+
+
+def test_v0610_filters_and_batch_search(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("BUKVARIX_CH_URL", "http://127.0.0.1:8123")
+
+    drop_file = tmp_path / "minus.txt"
+    drop_file.write_text("# comment\nбесплатно\nскачать\n", encoding="utf-8")
+    queries_file = tmp_path / "queries.txt"
+    queries_file.write_text("растаможка авто\nдоставка из китая\n", encoding="utf-8")
+
+    captured_params: list[dict] = []
+
+    def fake_search_query(self, sql: str, params=None):
+        if params:
+            captured_params.append(dict(params))
+        if "FROM words" in sql:
+            return [{"word": w, "lemma": w} for w in (params or {}).get("words", [])]
+        if "FROM phrases_active" in sql and "SELECT count()" in sql:
+            return [{"total_count": 1, "total_freq_sum": 466}]
+        if "FROM phrases_active" in sql:
+            return [
+                {
+                    "phrase": "растаможка авто",
+                    "freq_msk_exact": 466,
+                    "freq_world": 73135,
+                    "freq_world_exact": 2156,
+                    "has_serp": 1,
+                    "results": 1000,
+                }
+            ]
+        if "FROM phrases" in sql:
+            return [{"phrase": "растаможка авто", "freq_msk_exact": 466, "freq_world": 73135, "freq_world_exact": 2156}]
+        if "FROM serp" in sql:
+            return [{"phrase": "растаможка авто", "results": 1000}]
+        return []
+
+    monkeypatch.setattr(ch.ClickHouseClient, "query_rows", fake_search_query)
+
+    # search --drop-file + --input batch + CSV
+    out_csv = tmp_path / "batch.csv"
+    code, data = invoke_json("search", "--input", str(queries_file), "--drop-file", str(drop_file), "--limit", "10")
+    assert code == 0
+    assert data["queries"] == ["растаможка авто", "доставка из китая"]
+    assert len(data["results"]) == 1  # deduplicated
+    assert any("бесплатно" in p.get("excl_lemmas", []) for p in captured_params)
+
+    code_c, data_c = invoke_json("search", "--input", str(queries_file), "--csv", str(out_csv))
+    assert code_c == 0 and data_c["rows"] == 1 and out_csv.is_file()
+
+    # site --gap multi-domain + --min-pos
+    site_params: list[dict] = []
+
+    def fake_site_query(self, sql: str, params=None):
+        if params:
+            site_params.append(dict(params))
+        if "SELECT count() AS total_count" in sql:
+            return [{"total_count": 1}]
+        return [
+            {"phrase": "купить авто", "position": 5, "freq_msk_exact": 100, "freq_world": 500, "freq_world_exact": 200}
+        ]
+
+    monkeypatch.setattr(ch.ClickHouseClient, "query_rows", fake_site_query)
+    code_s, data_s = invoke_json("site", "avito.ru", "--gap", "auto.ru,drom.ru", "--min-pos", "4", "--top-pos", "10")
+    assert code_s == 0
+    assert data_s["gap"] == ["auto.ru", "drom.ru"]
+    assert data_s["min_pos"] == 4
+    assert any(p.get("gap_domains") == ["auto.ru", "drom.ru"] and p.get("min_pos") == 4 for p in site_params)
+
+    # competitors --exclude-domains
+    def fake_comp_query(self, sql: str, params=None):
+        if "FROM serp_domains" in sql:
+            return [
+                {"phrase": "растаможка авто", "domain": "tks.ru", "pos": 1},
+                {"phrase": "растаможка авто", "domain": "alta.ru", "pos": 2},
+            ]
+        return fake_search_query(self, sql, params)
+
+    monkeypatch.setattr(ch.ClickHouseClient, "query_rows", fake_comp_query)
+    code_comp, data_comp = invoke_json("competitors", "растаможка авто", "--exclude-domains", "tks.ru")
+    assert code_comp == 0
+    assert [r["domain"] for r in data_comp["results"]] == ["alta.ru"]
+
+    # expand --drop-file
+    def fake_expand_query(self, sql: str, params=None):
+        if "FROM serp_domains" in sql:
+            return [{"position": 1, "domain": "tks.ru"}, {"position": 2, "domain": "alta.ru"}]
+        if "FROM serp_by_domain" in sql:
+            return [
+                {"phrase": "таможенный брокер", "domain_hits": 2, "avg_position": 2.0},
+                {"phrase": "скачать декларацию", "domain_hits": 2, "avg_position": 3.0},
+            ]
+        if "FROM phrases" in sql:
+            return [
+                {"phrase": "таможенный брокер", "freq_msk_exact": 800, "freq_world": 15000, "freq_world_exact": 4000}
+            ]
+        return []
+
+    monkeypatch.setattr(ch.ClickHouseClient, "query_rows", fake_expand_query)
+    code_ex, data_ex = invoke_json("expand", "растаможка авто", "--drop-file", str(drop_file))
+    assert code_ex == 0
+    assert [r["phrase"] for r in data_ex["results"]] == ["таможенный брокер"]

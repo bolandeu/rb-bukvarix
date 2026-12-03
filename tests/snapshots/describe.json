@@ -209,8 +209,31 @@
       },
       {
         "name": "search",
-        "description": "Поиск фраз. По умолчанию: частотность самой фразы + список похожих\nфраз в глубину (порядок слов и словоформы не важны) — один вызов,\nкак ввод в Wordstat.\n\n--source auto (по умолчанию) использует ClickHouse, если он настроен,\nиначе локальную DuckDB. Для ClickHouse доступны --scope (msk|serp|world),\n--sort (msk|world|exact), --min-freq, --min-world и --has-serp.\n\nЯвный --mode (только для --source local) даёт узкий буквальный контроль:\ncontains | words | prefix | exact | query | scan.\n\n--source api: данные веб-API Bukvarix по региону «Весь мир»\n(region \"world\", source \"bukvarix-api\"): freq_world_exact и freq_world_broad.\n\nExample: bukvarix search \"растаможка авто\" --limit 10 --json",
+        "description": "Поиск фраз. По умолчанию: частотность самой фразы + список похожих\nфраз в глубину (порядок слов и словоформы не важны) — один вызов,\nкак ввод в Wordstat.\n\n--source auto (по умолчанию) использует ClickHouse, если он настроен,\nиначе локальную DuckDB. Для ClickHouse доступны --scope (msk|serp|world),\n--sort (msk|world|exact), --min-freq, --min-world, --has-serp,\n--drop-file (минус-слова файлом прямо в SQL) и --input (батч-поиск по\nсписку запросов с объединением и дедупликацией).\n\nЯвный --mode (только для --source local) даёт узкий буквальный контроль:\ncontains | words | prefix | exact | query | scan.\n\n--source api: данные веб-API Bukvarix по региону «Весь мир»\n(region \"world\", source \"bukvarix-api\"): freq_world_exact и freq_world_broad.\n\nExample: bukvarix search \"растаможка авто\" --limit 10 --json",
         "options": [
+          {
+            "name": "--input",
+            "arguments": [
+              {
+                "name": "INPUT_PATH",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Файл со списком запросов для батч-поиска (txt или CSV с колонкой phrase; '-' — stdin; только ClickHouse).",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "str"
+              },
+              {
+                "name": "x-rb-default",
+                "value": null
+              }
+            ]
+          },
           {
             "name": "--mode",
             "arguments": [
@@ -387,6 +410,29 @@
             ]
           },
           {
+            "name": "--drop-file",
+            "arguments": [
+              {
+                "name": "DROP_FILE",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Файл минус-слов (по слову на строку; фильтрация в SQL до --limit, только ClickHouse).",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "path"
+              },
+              {
+                "name": "x-rb-default",
+                "value": null
+              }
+            ]
+          },
+          {
             "name": "--csv",
             "arguments": [
               {
@@ -455,12 +501,12 @@
         "arguments": [
           {
             "name": "query",
-            "required": true,
+            "required": false,
             "arity": {
-              "minimum": 1,
+              "minimum": 0,
               "maximum": 1
             },
-            "description": "Фраза; +слово — обязательное, -слово — исключить.",
+            "description": "Фраза; +слово — обязательное, -слово — исключить (или используйте --input).",
             "metadata": [
               {
                 "name": "x-rb-type",
@@ -594,7 +640,7 @@
       },
       {
         "name": "site",
-        "description": "Ключевые слова домена или ядро конкурентов (ClickHouse или веб-API Bukvarix).\n\nПри настроенном ClickHouse (--source auto|clickhouse) работает мгновенно по\nтаблице serp_by_domain без лимитов веб-API: поддерживает 1+ доменов,\n--mode union|intersect, --top-pos и gap-анализ (--gap mydomain.ru).\n\nБез ClickHouse (или с --source api) обращается к веб-API Bukvarix (нужна\nсеть, 1-10 доменов, --region меняет выдачу позиций, частоты по всему миру).\n\nExample: bukvarix site avito.ru auto.ru drom.ru --limit 1000 --csv core.csv",
+        "description": "Ключевые слова домена или ядро конкурентов (ClickHouse или веб-API Bukvarix).\n\nПри настроенном ClickHouse (--source auto|clickhouse) работает мгновенно по\nтаблице serp_by_domain без лимитов веб-API: поддерживает 1+ доменов,\n--mode union|intersect, --min-pos/--top-pos и gap-анализ (--gap my.ru или\nнесколько доменов через запятую).\n\nБез ClickHouse (или с --source api) обращается к веб-API Bukvarix (нужна\nсеть, 1-10 доменов, --region меняет выдачу позиций, частоты по всему миру).\n\nExample: bukvarix site avito.ru auto.ru drom.ru --limit 1000 --csv core.csv",
         "options": [
           {
             "name": "--source",
@@ -653,11 +699,34 @@
                 }
               }
             ],
-            "description": "Gap-анализ в ClickHouse: исключить фразы, где указанный домен уже есть в выдаче (<= --top-pos).",
+            "description": "Gap-анализ в ClickHouse: исключить фразы, где указанный домен(ы) (через запятую) уже есть в выдаче.",
             "metadata": [
               {
                 "name": "x-rb-type",
                 "value": "str"
+              },
+              {
+                "name": "x-rb-default",
+                "value": null
+              }
+            ]
+          },
+          {
+            "name": "--min-pos",
+            "arguments": [
+              {
+                "name": "MIN_POS",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Ограничить минимальную позицию в выдаче (только ClickHouse, например --min-pos 4 --top-pos 10).",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "int"
               },
               {
                 "name": "x-rb-default",
@@ -1129,7 +1198,7 @@
       },
       {
         "name": "competitors",
-        "description": "Лидеры ниши (конкуренты) по срезу фраз или файлу запросов.\n\nСчитает для каждого домена охват фраз (phrases_count, share), среднюю\nпозицию (avg_position), попадания в топ-3 (top3_count) и суммарный спрос\nМосквы (total_freq_msk). Требует ClickHouse.\n\nExample: bukvarix competitors \"растаможка авто\" --top 20 --json",
+        "description": "Лидеры ниши (конкуренты) по срезу фраз или файлу запросов.\n\nСчитает для каждого домена охват фраз (phrases_count, share), среднюю\nпозицию (avg_position), попадания в топ-3 (top3_count) и суммарный спрос\nМосквы (total_freq_msk). Поддерживает исключение доменов через\n--exclude-domains. Требует ClickHouse.\n\nExample: bukvarix competitors \"растаможка авто\" --top 20 --json",
         "options": [
           {
             "name": "--input",
@@ -1243,6 +1312,29 @@
               {
                 "name": "x-rb-default",
                 "value": 500
+              }
+            ]
+          },
+          {
+            "name": "--exclude-domains",
+            "arguments": [
+              {
+                "name": "EXCLUDE_DOMAINS",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Исключить указанные домены из результата (через запятую).",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "str"
+              },
+              {
+                "name": "x-rb-default",
+                "value": null
               }
             ]
           },
@@ -1477,7 +1569,7 @@
       },
       {
         "name": "expand",
-        "description": "Расширение семантики через общие фразы якорных конкурентов из выдачи.\n\nБерёт топ-домены по сиду (отфильтровывая энциклопедии и маркетплейсы),\nнаходит их общие фразы в serp_by_domain и ранжирует по спросу Москвы.\nТребует ClickHouse.\n\nExample: bukvarix expand \"растаможка авто\" --top-domains 8 --min-domain-hits 2 --limit 50 --json",
+        "description": "Расширение семантики через общие фразы якорных конкурентов из выдачи.\n\nБерёт топ-домены по сиду (отфильтровывая энциклопедии и маркетплейсы),\nнаходит их общие фразы в serp_by_domain, отсекает минус-слова (--drop /\n--drop-file) и ранжирует по спросу Москвы. Требует ClickHouse.\n\nExample: bukvarix expand \"растаможка авто\" --top-domains 8 --min-domain-hits 2 --limit 50 --json",
         "options": [
           {
             "name": "--top-domains",
@@ -1564,6 +1656,29 @@
               {
                 "name": "x-rb-type",
                 "value": "str"
+              },
+              {
+                "name": "x-rb-default",
+                "value": null
+              }
+            ]
+          },
+          {
+            "name": "--drop-file",
+            "arguments": [
+              {
+                "name": "DROP_FILE",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Файл минус-слов (по слову на строку; объединяется с --drop).",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "path"
               },
               {
                 "name": "x-rb-default",
@@ -1707,7 +1822,7 @@
       },
       {
         "name": "lsi",
-        "description": "Тематические LSI-слова, биграммы и триграммы (TF-IDF) по фразам с общим топом выдачи.\n\nСобирает фразы, делящие топ-10 с исходным запросом, лемматизирует их через\nwords и взвешивает каждую лемму или n-грамму (--ngram 1|2|3) по глобальной\nчастоте в lemma_postings (отсекает общие слова вроде «купить/цена» и\nподнимает лексику ниши). Требует ClickHouse.\n\nExample: bukvarix lsi \"растаможка авто\" --ngram 2 --limit 25 --json",
+        "description": "Тематические LSI-слова и n-граммы (TF-IDF) по фразам с общим топом выдачи.\n\nСобирает фразы, делящие топ-10 с исходным запросом, лемматизирует их через\nwords и взвешивает каждую лемму или n-грамму (--ngram N, где N >= 1) по\nглобальной частоте в lemma_postings (отсекает общие слова вроде\n«купить/цена» и поднимает лексику ниши). Требует ClickHouse.\n\nExample: bukvarix lsi \"растаможка авто\" --ngram 2 --limit 25 --json",
         "options": [
           {
             "name": "--min-hits",
@@ -1789,7 +1904,7 @@
                 }
               }
             ],
-            "description": "Размер n-граммы: 1 (слова), 2 (биграммы), 3 (триграммы).",
+            "description": "Размер n-граммы >= 1 (1 — слова, 2 — биграммы, 3 — триграммы, …).",
             "metadata": [
               {
                 "name": "x-rb-type",

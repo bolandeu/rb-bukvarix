@@ -8,6 +8,7 @@ import typer
 
 from .. import output
 from ..core import backend, ch
+from .search import read_drop_file
 
 
 @output.guard
@@ -22,6 +23,9 @@ def expand(
     drop: str | None = typer.Option(
         None, "--drop", help="Слова для исключения через запятую (например 'бесплатно,скачать')."
     ),
+    drop_file: Path | None = typer.Option(
+        None, "--drop-file", help="Файл минус-слов (по слову на строку; объединяется с --drop)."
+    ),
     exclude_domains: str | None = typer.Option(
         None, "--exclude-domains", help="Дополнительные домены для исключения из якорей через запятую."
     ),
@@ -34,13 +38,15 @@ def expand(
     """Расширение семантики через общие фразы якорных конкурентов из выдачи.
 
     Берёт топ-домены по сиду (отфильтровывая энциклопедии и маркетплейсы),
-    находит их общие фразы в serp_by_domain и ранжирует по спросу Москвы.
-    Требует ClickHouse.
+    находит их общие фразы в serp_by_domain, отсекает минус-слова (--drop /
+    --drop-file) и ранжирует по спросу Москвы. Требует ClickHouse.
 
     Example: {cli} expand "растаможка авто" --top-domains 8 --min-domain-hits 2 --limit 50 --json
     """
     client = backend.clickhouse_client("Command 'expand' requires ClickHouse.")
-    drop_list = [w.strip() for w in drop.split(",") if w.strip()] if drop else None
+    drop_list = [w.strip() for w in drop.split(",") if w.strip()] if drop else []
+    if drop_file:
+        drop_list.extend(read_drop_file(drop_file))
     excl_list = [d.strip() for d in exclude_domains.split(",") if d.strip()] if exclude_domains else None
 
     t0 = time.perf_counter()
@@ -49,7 +55,7 @@ def expand(
         top_domains=top_domains,
         min_domain_hits=min_domain_hits,
         top_pos=top_pos,
-        drop_words=drop_list,
+        drop_words=drop_list or None,
         exclude_domains=excl_list,
         limit=limit,
     )

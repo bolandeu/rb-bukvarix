@@ -5,7 +5,8 @@
 
  При настроенном ClickHouse (--source auto|clickhouse) работает мгновенно по
  таблице serp_by_domain без лимитов веб-API: поддерживает 1+ доменов,
- --mode union|intersect, --top-pos и gap-анализ (--gap mydomain.ru).
+ --mode union|intersect, --min-pos/--top-pos и gap-анализ (--gap my.ru или
+ несколько доменов через запятую).
 
  Без ClickHouse (или с --source api) обращается к веб-API Bukvarix (нужна
  сеть, 1-10 доменов, --region меняет выдачу позиций, частоты по всему миру).
@@ -23,8 +24,10 @@
 │ --mode           <str>   Режим объединения нескольких доменов в ClickHouse: union (все фразы) |  │
 │                          intersect (общие для всех).                                             │
 │                          [default: union]                                                        │
-│ --gap            <str>   Gap-анализ в ClickHouse: исключить фразы, где указанный домен уже есть  │
-│                          в выдаче (<= --top-pos).                                                │
+│ --gap            <str>   Gap-анализ в ClickHouse: исключить фразы, где указанный домен(ы) (через │
+│                          запятую) уже есть в выдаче.                                             │
+│ --min-pos        <int>   Ограничить минимальную позицию в выдаче (только ClickHouse, например    │
+│                          --min-pos 4 --top-pos 10).                                              │
 │ --top-pos        <int>   Ограничить максимальную позицию в выдаче (только ClickHouse, например   │
 │                          10).                                                                    │
 │ --region         <str>   Поисковик и регион выдачи для --source api: msk — Москва (Яндекс), gmsk │

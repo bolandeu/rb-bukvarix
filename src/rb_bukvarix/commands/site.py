@@ -39,7 +39,12 @@ def site(
     gap: str | None = typer.Option(
         None,
         "--gap",
-        help="Gap-анализ в ClickHouse: исключить фразы, где указанный домен уже есть в выдаче (<= --top-pos).",
+        help="Gap-анализ в ClickHouse: исключить фразы, где указанный домен(ы) (через запятую) уже есть в выдаче.",
+    ),
+    min_pos: int | None = typer.Option(
+        None,
+        "--min-pos",
+        help="Ограничить минимальную позицию в выдаче (только ClickHouse, например --min-pos 4 --top-pos 10).",
     ),
     top_pos: int | None = typer.Option(
         None,
@@ -61,7 +66,8 @@ def site(
 
     При настроенном ClickHouse (--source auto|clickhouse) работает мгновенно по
     таблице serp_by_domain без лимитов веб-API: поддерживает 1+ доменов,
-    --mode union|intersect, --top-pos и gap-анализ (--gap mydomain.ru).
+    --mode union|intersect, --min-pos/--top-pos и gap-анализ (--gap my.ru или
+    несколько доменов через запятую).
 
     Без ClickHouse (или с --source api) обращается к веб-API Bukvarix (нужна
     сеть, 1-10 доменов, --region меняет выдачу позиций, частоты по всему миру).
@@ -69,8 +75,8 @@ def site(
     Example: {cli} site avito.ru auto.ru drom.ru --limit 1000 --csv core.csv
     """
     names = list(dict.fromkeys(_domain(d) for d in domains))
-    gap_domain = _domain(gap) if gap else None
-    ch_only = mode != "union" or gap_domain is not None or top_pos is not None
+    gap_domains = list(dict.fromkeys(_domain(d) for d in gap.split(",") if d.strip())) if gap else None
+    ch_only = mode != "union" or bool(gap_domains) or min_pos is not None or top_pos is not None
 
     norm_source = source.strip().lower()
     if norm_source == "local":
@@ -79,7 +85,7 @@ def site(
         resolved = backend.resolve_source(
             source,
             require_clickhouse=True,
-            reason="Flags --mode intersect, --gap and --top-pos require ClickHouse.",
+            reason="Flags --mode intersect, --gap, --min-pos and --top-pos require ClickHouse.",
         )
     elif norm_source == "auto":
         resolved = "clickhouse" if ch.resolve_config() is not None else "api"
@@ -87,7 +93,9 @@ def site(
         resolved = backend.resolve_source(source)
 
     if resolved == "clickhouse":
-        _site_clickhouse(ctx, names, mode=mode, gap=gap_domain, top_pos=top_pos, limit=limit, csv_path=csv_path)
+        _site_clickhouse(
+            ctx, names, mode=mode, gap=gap_domains, min_pos=min_pos, top_pos=top_pos, limit=limit, csv_path=csv_path
+        )
         return
 
     if region not in api.REGIONS:
@@ -135,14 +143,15 @@ def _site_clickhouse(
     names: list[str],
     *,
     mode: str,
-    gap: str | None,
+    gap: list[str] | None,
+    min_pos: int | None,
     top_pos: int | None,
     limit: int,
     csv_path: Path | None,
 ) -> None:
     client = backend.clickhouse_client()
     t0 = time.perf_counter()
-    data = client.site(names, mode=mode, gap=gap, top_pos=top_pos, limit=limit)
+    data = client.site(names, mode=mode, gap=gap, min_pos=min_pos, top_pos=top_pos, limit=limit)
     elapsed = time.perf_counter() - t0
     results = data["results"]
     total_count = data["total_count"]
@@ -162,6 +171,7 @@ def _site_clickhouse(
         "domains": names,
         "mode": mode,
         "gap": gap,
+        "min_pos": min_pos,
         "top_pos": top_pos,
         "region": "213",
         "source": ch.SOURCE_NAME,

@@ -23,6 +23,9 @@ def competitors(
     max_pos: int = typer.Option(10, "--max-pos", help="Учитывать позиции выдачи не ниже этой."),
     scope: str = typer.Option("serp", "--scope", help="Слой для подбора фраз по QUERY: serp | msk."),
     limit_phrases: int = typer.Option(500, "--limit-phrases", help="Сколько фраз взять по QUERY для анализа."),
+    exclude_domains: str | None = typer.Option(
+        None, "--exclude-domains", help="Исключить указанные домены из результата (через запятую)."
+    ),
     csv_path: Path | None = typer.Option(None, "--csv", help="Сохранить результаты в CSV вместо печати."),
     json_output: bool = output.JsonOption,
     quiet: bool = output.QuietOption,
@@ -32,13 +35,15 @@ def competitors(
 
     Считает для каждого домена охват фраз (phrases_count, share), среднюю
     позицию (avg_position), попадания в топ-3 (top3_count) и суммарный спрос
-    Москвы (total_freq_msk). Требует ClickHouse.
+    Москвы (total_freq_msk). Поддерживает исключение доменов через
+    --exclude-domains. Требует ClickHouse.
 
     Example: {cli} competitors "растаможка авто" --top 20 --json
     """
     phrases = read_phrases_input(input_path) if input_path else None
     if not query and not phrases:
         raise InvalidArguments("Pass a QUERY argument or --input <file|->.")
+    excl_list = [d.strip() for d in exclude_domains.split(",") if d.strip()] if exclude_domains else None
 
     client = backend.clickhouse_client("Command 'competitors' requires ClickHouse.")
     t0 = time.perf_counter()
@@ -49,6 +54,7 @@ def competitors(
         max_pos=max_pos,
         scope=scope,
         limit_phrases=limit_phrases,
+        exclude_domains=excl_list,
     )
     elapsed = time.perf_counter() - t0
     results = data["results"]

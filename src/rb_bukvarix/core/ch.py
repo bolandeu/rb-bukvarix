@@ -353,6 +353,7 @@ class ClickHouseClient:
         min_freq: int = 0,
         min_world: int = 0,
         has_serp: bool = False,
+        drop_words: list[str] | None = None,
     ) -> dict[str, Any]:
         """Search phrases in ClickHouse (`msk`/`serp` hot layer via lemma_postings, or `world` via tokenbf_v1)."""
         if scope not in ("msk", "serp", "world"):
@@ -370,6 +371,9 @@ class ClickHouseClient:
         if not req_words:
             raise InvalidArguments("Query must contain at least one search word.")
 
+        extra_drops = [w.strip().lower() for w in (drop_words or []) if w.strip()]
+        excl_words = list(dict.fromkeys([*parsed.excluded, *extra_drops]))
+
         self_result: dict[str, Any] | None = None
         if not parsed.excluded:
             clean_self = " ".join(parsed.required)
@@ -378,7 +382,7 @@ class ClickHouseClient:
         if scope == "world":
             return self._search_world(
                 req_words=req_words,
-                excl_words=parsed.excluded,
+                excl_words=excl_words,
                 limit=limit,
                 sort=sort,
                 min_freq=min_freq,
@@ -387,7 +391,7 @@ class ClickHouseClient:
             )
         return self._search_active(
             req_words=req_words,
-            excl_words=parsed.excluded,
+            excl_words=excl_words,
             limit=limit,
             scope=scope,
             sort=sort,
@@ -540,15 +544,20 @@ class ClickHouseClient:
         domains: list[str],
         *,
         mode: str = "union",
-        gap: str | None = None,
+        gap: str | list[str] | None = None,
+        min_pos: int | None = None,
         top_pos: int | None = None,
         limit: int = 1000,
     ) -> dict[str, Any]:
         """Query domain keywords, multi-domain union/intersect, or competitor gap from `serp_by_domain`."""
         if mode not in ("union", "intersect"):
             raise InvalidArguments(f"Invalid --mode: {mode!r}. Use union|intersect.")
+        if min_pos is not None and min_pos < 1:
+            raise InvalidArguments("--min-pos must be at least 1.")
         if top_pos is not None and top_pos < 1:
             raise InvalidArguments("--top-pos must be at least 1.")
+        if min_pos is not None and top_pos is not None and min_pos > top_pos:
+            raise InvalidArguments(f"--min-pos ({min_pos}) cannot be greater than --top-pos ({top_pos}).")
         if limit < 1:
             raise InvalidArguments("--limit must be at least 1.")
 
@@ -558,17 +567,19 @@ class ClickHouseClient:
             "limit": limit,
         }
         pos_filter = ""
+        if min_pos is not None:
+            pos_filter += " AND position >= {min_pos:UInt8}"
+            params["min_pos"] = min_pos
         if top_pos is not None:
-            pos_filter = " AND position <= {top_pos:UInt8}"
+            pos_filter += " AND position <= {top_pos:UInt8}"
             params["top_pos"] = top_pos
 
+        gap_list = [gap] if isinstance(gap, str) else list(gap or [])
         gap_filter = ""
-        if gap:
+        if gap_list:
             gap_pos = " AND position <= {top_pos:UInt8}" if top_pos is not None else ""
-            gap_filter = (
-                f" AND phrase NOT IN (SELECT phrase FROM serp_by_domain WHERE domain = {{gap:String}}{gap_pos})"  # noqa: S608
-            )
-            params["gap"] = gap
+            gap_filter = f" AND phrase NOT IN (SELECT phrase FROM serp_by_domain WHERE domain IN {{gap_domains:Array(String)}}{gap_pos})"  # noqa: S608
+            params["gap_domains"] = gap_list
 
         having_sql = " HAVING domains_found = {n_domains:UInt32}" if (mode == "intersect" and len(domains) > 1) else ""
 
@@ -783,6 +794,7 @@ class ClickHouseClient:
         max_pos: int = 10,
         scope: str = "serp",
         limit_phrases: int = 500,
+        exclude_domains: list[str] | None = None,
     ) -> dict[str, Any]:
         """Aggregate top competing domains across a phrase slice (from query or explicit phrase list)."""
         if top < 1 or max_pos < 1 or limit_phrases < 1:
@@ -820,6 +832,7 @@ class ClickHouseClient:
                     {"phrases": chunk, "max_pos": max_pos},
                 )
             )
+        excluded_set = {d.strip().lower() for d in (exclude_domains or []) if d.strip()}
         stats_by_domain: dict[str, dict[str, Any]] = {}
         phrases_with_serp: set[str] = set()
         for r in serp_rows:
@@ -827,6 +840,8 @@ class ClickHouseClient:
             d = str(r["domain"])
             pos = int(r["pos"])
             phrases_with_serp.add(p)
+            if d.lower() in excluded_set:
+                continue
             bucket = stats_by_domain.setdefault(
                 d,
                 {"phrases_count": 0, "pos_sum": 0, "top3_count": 0, "total_freq_msk": 0},
@@ -1035,8 +1050,8 @@ class ClickHouseClient:
         """Extract TF-IDF weighted LSI lemmas or n-grams (1..3) from SERP-related phrases using `lemma_postings`."""
         if min_hits < 1 or top_pos < 1 or limit < 1:
             raise InvalidArguments("--min-hits, --top-pos, and --limit must be at least 1.")
-        if ngram not in (1, 2, 3):
-            raise InvalidArguments(f"Invalid --ngram: {ngram!r}. Use 1, 2, or 3.")
+        if ngram < 1:
+            raise InvalidArguments(f"Invalid --ngram: {ngram!r}. Must be at least 1.")
         syn = self.synonyms(phrase, min_hits=min_hits, top_pos=top_pos, limit=200)
         norm = syn["phrase"]
         related = [r["phrase"] for r in syn["results"]]
