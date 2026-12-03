@@ -585,11 +585,11 @@ class ClickHouseClient:
 
         if len(domains) == 1:
             cte_sql = (
-                f"SELECT phrase, min(position) AS position FROM serp_by_domain "  # noqa: S608
+                f"SELECT phrase, min(position) AS pos FROM serp_by_domain "  # noqa: S608
                 f"WHERE domain = {{d0:String}}{pos_filter}{gap_filter} GROUP BY phrase"
             )
             params["d0"] = domains[0]
-            select_cols = "m.phrase AS phrase, m.position AS position"
+            select_cols = "m.phrase AS phrase, m.pos AS position"
         else:
             cte_sql = (
                 f"SELECT phrase, countDistinct(domain) AS domains_found, "  # noqa: S608
