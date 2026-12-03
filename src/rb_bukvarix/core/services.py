@@ -136,6 +136,47 @@ def set_user_db_path(db_path: Path) -> None:
     path.write_text(tomli_w.dumps(data))
 
 
+def get_user_clickhouse_config() -> dict[str, str] | None:
+    path = user_config_path()
+    if not path.is_file():
+        return None
+    section = tomllib.loads(path.read_text()).get("clickhouse")
+    if not isinstance(section, dict) or not section.get("url"):
+        return None
+    return {k: str(v) for k, v in section.items() if v is not None}
+
+
+def set_user_clickhouse_config(
+    url: str,
+    *,
+    db: str | None = None,
+    user: str | None = None,
+) -> dict[str, str]:
+    path = user_config_path()
+    data = tomllib.loads(path.read_text()) if path.is_file() else {}
+    section: dict[str, str] = {"url": url.rstrip("/")}
+    if db:
+        section["db"] = db
+    if user:
+        section["user"] = user
+    data["clickhouse"] = section
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(tomli_w.dumps(data))
+    return section
+
+
+def clear_user_clickhouse_config() -> bool:
+    path = user_config_path()
+    if not path.is_file():
+        return False
+    data = tomllib.loads(path.read_text())
+    if "clickhouse" not in data:
+        return False
+    del data["clickhouse"]
+    path.write_text(tomli_w.dumps(data))
+    return True
+
+
 def resolve_db_path() -> Path:
     env = os.environ.get(_ENV_VAR)
     if env:

@@ -1,0 +1,23 @@
+
+ Usage: bukvarix db set-clickhouse [OPTIONS] {url}
+
+ Сохранить адрес подключения к ClickHouse (пароль передаётся через BUKVARIX_CH_PASSWORD или
+ keychain).
+
+ Записывает секцию [clickhouse] в пользовательский config.toml; переменные
+ окружения BUKVARIX_CH_URL / BUKVARIX_CH_DB / BUKVARIX_CH_USER имеют приоритет.
+
+ Example: bukvarix db set-clickhouse http://clickhouse.example.com:8123 --db sem --user bukvarix
+
+╭─ Arguments ──────────────────────────────────────────────────────────────────────────────────────╮
+│ *    url      <str>  HTTP URL сервера ClickHouse (например, http://clickhouse.example.com:8123). │
+│                      [required]                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
+│ --db           <str>  Имя базы данных в ClickHouse. [default: sem]                               │
+│ --user         <str>  Имя пользователя ClickHouse. [default: bukvarix]                           │
+│ --json                Вывести результат в машиночитаемом формате JSON.                           │
+│ --quiet               Подавить второстепенный вывод.                                             │
+│ --help                Show this message and exit.                                                │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+

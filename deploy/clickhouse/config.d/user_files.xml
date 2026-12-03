@@ -1,0 +1,4 @@
+<clickhouse>
+    <!-- Allow ClickHouse file() table function to read mounted import files from /data -->
+    <user_files_path>/data</user_files_path>
+</clickhouse>

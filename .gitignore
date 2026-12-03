@@ -25,6 +25,16 @@ mutants/
 # Local env files hold keys: keys never go into the repo (the gate's secret scan)
 .env
 .env.*
+!.env.example
+
+# Local planning notes and ClickHouse runtime state (never commit personal hosts/paths/data)
+CLICKHOUSE_PLAN.md
+deploy/clickhouse/docker-compose.override.yml
+deploy/clickhouse/.state/
+deploy/clickhouse/optimize.log
+deploy/clickhouse/data/
+deploy/clickhouse/logs/
+deploy/clickhouse/import/
 # The root lines Antagor adds
 .DS_Store
 Thumbs.db

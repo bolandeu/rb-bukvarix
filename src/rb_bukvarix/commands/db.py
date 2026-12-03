@@ -6,7 +6,7 @@ from pathlib import Path
 import typer
 
 from .. import output
-from ..core import services
+from ..core import ch, services
 from ..core.db import build_indexes, build_lemma_postings, import_keywords, set_data_date
 from ..core.db import normalize as db_normalize
 from ..core.errors import InvalidArguments
@@ -32,6 +32,58 @@ def set_path(
         ctx,
         {"db_path": str(resolved)},
         render_human=lambda d: output.human.echo(f"Set database path to {d['db_path']}"),
+    )
+
+
+@app.command("set-clickhouse")
+@output.guard
+def set_clickhouse(
+    ctx: typer.Context,
+    url: str = typer.Argument(..., help="HTTP URL сервера ClickHouse (например, http://clickhouse.example.com:8123)."),
+    db: str = typer.Option(ch.DEFAULT_DB, "--db", help="Имя базы данных в ClickHouse."),
+    user: str = typer.Option(ch.DEFAULT_USER, "--user", help="Имя пользователя ClickHouse."),
+    json_output: bool = output.JsonOption,
+    quiet: bool = output.QuietOption,
+) -> None:
+    """Сохранить адрес подключения к ClickHouse (пароль передаётся через BUKVARIX_CH_PASSWORD или keychain).
+
+    Записывает секцию [clickhouse] в пользовательский config.toml; переменные
+    окружения BUKVARIX_CH_URL / BUKVARIX_CH_DB / BUKVARIX_CH_USER имеют приоритет.
+
+    Example: {cli} db set-clickhouse http://clickhouse.example.com:8123 --db sem --user bukvarix
+    """
+    validated = ch.validate_url(url)
+    saved = services.set_user_clickhouse_config(validated, db=db, user=user)
+    output.emit_success(
+        ctx,
+        {"clickhouse": saved},
+        render_human=lambda d: output.human.echo(
+            f"Set ClickHouse to {d['clickhouse']['url']} (db={d['clickhouse']['db']}, user={d['clickhouse']['user']})"
+        ),
+    )
+
+
+@app.command("clear-clickhouse")
+@output.guard
+def clear_clickhouse(
+    ctx: typer.Context,
+    json_output: bool = output.JsonOption,
+    quiet: bool = output.QuietOption,
+) -> None:
+    """Удалить сохранённый адрес ClickHouse из пользовательского конфига.
+
+    Возвращает CLI в режим по умолчанию (локальная DuckDB), если переменная
+    BUKVARIX_CH_URL не задана в окружении.
+
+    Example: {cli} db clear-clickhouse --json
+    """
+    removed = services.clear_user_clickhouse_config()
+    output.emit_success(
+        ctx,
+        {"cleared": removed},
+        render_human=lambda d: output.human.echo(
+            "Cleared saved ClickHouse configuration." if d["cleared"] else "No saved ClickHouse configuration to clear."
+        ),
     )
 
 

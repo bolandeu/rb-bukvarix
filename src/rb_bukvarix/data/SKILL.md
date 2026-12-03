@@ -57,17 +57,20 @@ updates it. Do not run from source unless asked to develop the CLI.
   structured error instead of hanging. It is a global option — put it
   before the command (`bukvarix --non-interactive db ...`); after the
   command it is rejected as `No such option`.
-- **Two sources.** Default `--source local` = the Moscow database
-  (`freq_msk_exact`). `--source api` on `search`/`freq` and the `site`
-  command use the Bukvarix web API: frequencies for the whole world
-  (`freq_world_exact`, `freq_world_broad`, `region: "world"`) — never
-  present them as Moscow numbers. They need the network and are paced
-  (2 s per `freq` phrase), so prefer local for Moscow lookups. `site
-  d1.ru d2.ru ...` (2-10 domains) is the competitors' semantic core;
-  `--region` there only picks the SERP the positions come from.
-- **No stored credentials** — the API key is optional (`BUKVARIX_API_KEY`,
-  default free key); `auth status --json`
-  reports an empty `credentials` list and exits 0.
+- **Three sources (`--source auto|clickhouse|local|api`).** Default `--source auto`
+  uses ClickHouse when `BUKVARIX_CH_URL` (or `db set-clickhouse`) is configured,
+  and otherwise falls back to the local Moscow DuckDB (`freq_msk_exact`) — or to
+  the Bukvarix web API for `site`. ClickHouse unlocks world + Moscow frequencies
+  and Moscow SERP/domain analytics (`serp`, `synonyms`, `competitors`, `overlap`,
+  `expand`, `search --scope world|serp`, `site --gap`); when ClickHouse is not
+  configured, those modes exit 1 with `CLICKHOUSE_NOT_CONFIGURED` (and exit 5
+  `CLICKHOUSE_UNREACHABLE` if the server cannot be reached). `--source api` uses
+  the Bukvarix web API (world frequencies `freq_world_exact`/`freq_world_broad`,
+  network required, paced at 2 s per `freq` phrase) — never present world numbers
+  as Moscow numbers.
+- **Credentials.** Web API key is optional (`BUKVARIX_API_KEY`, default free key).
+  ClickHouse password comes from `BUKVARIX_CH_PASSWORD` or OS keychain
+  (`bukvarix:clickhouse`), never written to `config.toml`.
 
 - **`doctor --json`** first when something looks off — it reports
   what the CLI needs to run: its version, the database, the API key source, the project and the external programs.

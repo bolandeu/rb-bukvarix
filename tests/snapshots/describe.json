@@ -161,7 +161,7 @@
     "commands": [
       {
         "name": "doctor",
-        "description": "Проверить готовность окружения, базы данных и внешних зависимостей.\n\nВнешние программы — по одной проверке `external:<имя>` на каждую из\nзаписей tool.rb.external в pyproject.toml (сейчас их нет). api_key —\nоткуда берётся ключ веб-API (BUKVARIX_API_KEY или бесплатный 'free'),\nбез сетевого запроса и без значения ключа.\n\nВсегда завершается с exit 0 — сам отчёт и есть результат; `healthy`\nпоказывает, прошли ли все проверки.\n\nExample: bukvarix doctor --json",
+        "description": "Проверить готовность окружения, базы данных (DuckDB и ClickHouse) и внешних зависимостей.\n\nВнешние программы — по одной проверке `external:<имя>` на каждую из\nзаписей tool.rb.external в pyproject.toml (сейчас их нет). clickhouse —\nдоступность опционального ClickHouse-бэкенда (не роняет healthy, если не\nнастроен). api_key — откуда берётся ключ веб-API (BUKVARIX_API_KEY или\nбесплатный 'free'), без сетевого запроса и без значения ключа.\n\nВсегда завершается с exit 0 — сам отчёт и есть результат; `healthy`\nпоказывает, прошли ли все проверки.\n\nExample: bukvarix doctor --json",
         "options": [
           {
             "name": "--json",
@@ -209,7 +209,7 @@
       },
       {
         "name": "search",
-        "description": "Поиск фраз. По умолчанию: частотность самой фразы + список похожих\nфраз в глубину (порядок слов и словоформы не важны) — один вызов,\nкак ввод в Wordstat. Явный --mode для более узкого/буквального контроля:\n\n--mode contains: буквальная подстрока, порядок слов важен\n--mode words: все слова присутствуют, порядок не важен (без лемм)\n--mode prefix: фраза начинается с QUERY\n--mode exact: только единственная каноническая фраза (после дедупа перестановок)\n--mode query: буквальные операторы +слово/-слово (без лемм)\n  например \"+в москве -недорого\"\n--mode scan: то же, что дефолт, но полным сканом без индекса лемм\n  (медленно; ищет по подстроке — для сверки с индексом)\n\n--source api: те же поля ответа, но данные веб-API Bukvarix по региону\n«Весь мир» (region \"world\", source \"bukvarix-api\"): freq_world_exact —\nточная частотность, freq_world_broad — широкая. Операторы — синтаксис\nAPI (+слово, -слово, !слово). API отдаёт фразы от коротких к длинным,\nпоэтому берутся первые max(--limit, 200) строк (fetched) и сортируются\nпо точной частотности; total_count — полное число фраз в API,\ntruncated — взяты не все, total_freq_sum — null. Без --mode.\nКлюч — BUKVARIX_API_KEY, без него бесплатный 'free'.\n\nExample: bukvarix search \"растаможка авто\" --limit 10 --json",
+        "description": "Поиск фраз. По умолчанию: частотность самой фразы + список похожих\nфраз в глубину (порядок слов и словоформы не важны) — один вызов,\nкак ввод в Wordstat.\n\n--source auto (по умолчанию) использует ClickHouse, если он настроен,\nиначе локальную DuckDB. Для ClickHouse доступны --scope (msk|serp|world),\n--sort (msk|world|exact), --min-freq, --min-world и --has-serp.\n\nЯвный --mode (только для --source local) даёт узкий буквальный контроль:\ncontains | words | prefix | exact | query | scan.\n\n--source api: данные веб-API Bukvarix по региону «Весь мир»\n(region \"world\", source \"bukvarix-api\"): freq_world_exact и freq_world_broad.\n\nExample: bukvarix search \"растаможка авто\" --limit 10 --json",
         "options": [
           {
             "name": "--mode",
@@ -268,7 +268,7 @@
                 }
               }
             ],
-            "description": "local — локальная база (Москва, freq_msk_exact) | api — веб-API Bukvarix (весь мир, freq_world_exact/freq_world_broad, нужна сеть)",
+            "description": "auto (ClickHouse если настроен, иначе local) | clickhouse/ch | local (DuckDB, Москва) | api (веб-API, весь мир)",
             "metadata": [
               {
                 "name": "x-rb-type",
@@ -276,7 +276,113 @@
               },
               {
                 "name": "x-rb-default",
-                "value": "local"
+                "value": "auto"
+              }
+            ]
+          },
+          {
+            "name": "--scope",
+            "arguments": [
+              {
+                "name": "SCOPE",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Слой поиска в ClickHouse: msk (горячий слой Москвы) | serp (фразы с выдачей) | world (полная база 1.94B).",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "str"
+              },
+              {
+                "name": "x-rb-default",
+                "value": "msk"
+              }
+            ]
+          },
+          {
+            "name": "--sort",
+            "arguments": [
+              {
+                "name": "SORT",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Сортировка в ClickHouse: msk (freq_msk_exact) | world (freq_world) | exact (freq_world_exact).",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "str"
+              },
+              {
+                "name": "x-rb-default",
+                "value": "msk"
+              }
+            ]
+          },
+          {
+            "name": "--min-freq",
+            "arguments": [
+              {
+                "name": "MIN_FREQ",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Минимальная частотность Москвы (только ClickHouse).",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "int"
+              },
+              {
+                "name": "x-rb-default",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "name": "--min-world",
+            "arguments": [
+              {
+                "name": "MIN_WORLD",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Минимальная мировая частотность (только ClickHouse).",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "int"
+              },
+              {
+                "name": "x-rb-default",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "name": "--has-serp",
+            "description": "Только фразы с сохранённой выдачей (только ClickHouse).",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "boolean"
+              },
+              {
+                "name": "x-rb-default",
+                "value": false
               }
             ]
           },
@@ -370,7 +476,7 @@
       },
       {
         "name": "freq",
-        "description": "Точная частотность фраз (порядок слов не важен) — одной или пачкой.\n\nОтвет всегда один: results по фразе на каждый вход, в порядке ввода, плюс\nисточник (source), регион (region, 213 = Москва) и дата данных (data_date;\nnull — база импортирована до того, как дату начали сохранять). Фразы нет\nв базе — freq_msk_exact 0 и matched_via null, не ошибка.\n\n--source api: тот же конверт, но по веб-API Bukvarix, регион «Весь мир»\n(region \"world\", source \"bukvarix-api\", data_date null — данные живые):\nfreq_world_exact и freq_world_broad вместо freq_msk_exact. Один запрос\nна фразу, пауза 2 с между запросами (100 фраз ≈ 3.5 мин), ход — в stderr.\nКлюч — BUKVARIX_API_KEY, без него бесплатный 'free'.\n\nExample: bukvarix freq \"доставка грузов из китая\" \"доставка из китая\" --json",
+        "description": "Точная частотность фраз (порядок слов не важен) — одной или пачкой.\n\nВ режиме --source auto использует ClickHouse (если настроен), иначе\nлокальную DuckDB. В ClickHouse возвращает сразу freq_msk_exact,\nfreq_world, freq_world_exact, has_serp и results одним батч-запросом.\n\nВ локальной DuckDB ответ содержит results в порядке ввода, источник\n(source), регион (region, 213 = Москва) и дату данных (data_date). Фразы\nнет в базе — freq_msk_exact 0 и matched_via null, не ошибка.\n\n--source api: тот же конверт, но по веб-API Bukvarix, регион «Весь мир»\n(region \"world\", source \"bukvarix-api\", data_date null — данные живые):\nfreq_world_exact и freq_world_broad вместо freq_msk_exact. Один запрос\nна фразу, пауза 2 с между запросами (100 фраз ≈ 3.5 мин), ход — в stderr.\nКлюч — BUKVARIX_API_KEY, без него бесплатный 'free'.\n\nExample: bukvarix freq \"доставка грузов из китая\" \"доставка из китая\" --json",
         "options": [
           {
             "name": "--input",
@@ -406,7 +512,7 @@
                 }
               }
             ],
-            "description": "local — локальная база (Москва, freq_msk_exact) | api — веб-API Bukvarix (весь мир, freq_world_exact/freq_world_broad, нужна сеть)",
+            "description": "auto (ClickHouse если настроен, иначе local) | clickhouse/ch | local (DuckDB, Москва) | api (веб-API, весь мир)",
             "metadata": [
               {
                 "name": "x-rb-type",
@@ -414,7 +520,7 @@
               },
               {
                 "name": "x-rb-default",
-                "value": "local"
+                "value": "auto"
               }
             ]
           },
@@ -488,8 +594,100 @@
       },
       {
         "name": "site",
-        "description": "Ключевые слова домена или ядро конкурентов из веб-API Bukvarix (нужна сеть).\n\nОдин домен: фразы, по которым он есть в выдаче региона, с позицией\n(position) и числом результатов в поисковике (serp_results). 2-10\nдоменов: ядро конкурентов — общий список фраз этих доменов, в каждой\ndomains_found (сколько из доменов есть в выдаче), avg_position и\npositions {домен: позиция, null — домена нет}. Частотность везде по\nрегиону «Весь мир» (freq_world_exact — точная, freq_world_broad —\nширокая); --region меняет только выдачу, по которой взяты позиции.\nПорядок фраз — как отдаёт API; total_count — сколько фраз всего.\nКлюч — BUKVARIX_API_KEY, без него бесплатный 'free'; пауза 1 с между\nзапросами.\n\nExample: bukvarix site avito.ru auto.ru drom.ru --region spb --limit 5000 --csv core.csv",
+        "description": "Ключевые слова домена или ядро конкурентов (ClickHouse или веб-API Bukvarix).\n\nПри настроенном ClickHouse (--source auto|clickhouse) работает мгновенно по\nтаблице serp_by_domain без лимитов веб-API: поддерживает 1+ доменов,\n--mode union|intersect, --top-pos и gap-анализ (--gap mydomain.ru).\n\nБез ClickHouse (или с --source api) обращается к веб-API Bukvarix (нужна\nсеть, 1-10 доменов, --region меняет выдачу позиций, частоты по всему миру).\n\nExample: bukvarix site avito.ru auto.ru drom.ru --limit 1000 --csv core.csv",
         "options": [
+          {
+            "name": "--source",
+            "arguments": [
+              {
+                "name": "SOURCE",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "auto (ClickHouse если настроен, иначе api) | clickhouse/ch (локальная serp_by_domain) | api (веб-API Bukvarix)",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "str"
+              },
+              {
+                "name": "x-rb-default",
+                "value": "auto"
+              }
+            ]
+          },
+          {
+            "name": "--mode",
+            "arguments": [
+              {
+                "name": "MODE",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Режим объединения нескольких доменов в ClickHouse: union (все фразы) | intersect (общие для всех).",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "str"
+              },
+              {
+                "name": "x-rb-default",
+                "value": "union"
+              }
+            ]
+          },
+          {
+            "name": "--gap",
+            "arguments": [
+              {
+                "name": "GAP",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Gap-анализ в ClickHouse: исключить фразы, где указанный домен уже есть в выдаче (<= --top-pos).",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "str"
+              },
+              {
+                "name": "x-rb-default",
+                "value": null
+              }
+            ]
+          },
+          {
+            "name": "--top-pos",
+            "arguments": [
+              {
+                "name": "TOP_POS",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Ограничить максимальную позицию в выдаче (только ClickHouse, например 10).",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "int"
+              },
+              {
+                "name": "x-rb-default",
+                "value": null
+              }
+            ]
+          },
           {
             "name": "--region",
             "arguments": [
@@ -501,7 +699,7 @@
                 }
               }
             ],
-            "description": "Поисковик и регион выдачи, по которой взяты позиции: msk — Москва (Яндекс), gmsk — Москва (Google), spb — Санкт-Петербург (Яндекс), rus — Россия (Яндекс), nsk — Новосибирск (Яндекс), ekb — Екатеринбург (Яндекс), kzn — Казань (Яндекс), nnv — Нижний Новгород (Яндекс), kry — Красноярск (Яндекс), che — Челябинск (Яндекс), sam — Самара (Яндекс), ufa — Уфа (Яндекс), rnd — Ростов-на-Дону (Яндекс), krr — Краснодар (Яндекс), oms — Омск (Яндекс), vrn — Воронеж (Яндекс), prm — Пермь (Яндекс), vlg — Волгоград (Яндекс), sar — Саратов (Яндекс), tmn — Тюмень (Яндекс), tom — Томск (Яндекс), gkiev — Киев (Google), minsk — Минск (Яндекс), gminsk — Минск (Google), nursul — Астана (Яндекс).",
+            "description": "Поисковик и регион выдачи для --source api: msk — Москва (Яндекс), gmsk — Москва (Google), spb — Санкт-Петербург (Яндекс), rus — Россия (Яндекс), nsk — Новосибирск (Яндекс), ekb — Екатеринбург (Яндекс), kzn — Казань (Яндекс), nnv — Нижний Новгород (Яндекс), kry — Красноярск (Яндекс), che — Челябинск (Яндекс), sam — Самара (Яндекс), ufa — Уфа (Яндекс), rnd — Ростов-на-Дону (Яндекс), krr — Краснодар (Яндекс), oms — Омск (Яндекс), vrn — Воронеж (Яндекс), prm — Пермь (Яндекс), vlg — Волгоград (Яндекс), sar — Саратов (Яндекс), tmn — Тюмень (Яндекс), tom — Томск (Яндекс), gkiev — Киев (Google), minsk — Минск (Яндекс), gminsk — Минск (Google), nursul — Астана (Яндекс).",
             "metadata": [
               {
                 "name": "x-rb-type",
@@ -524,7 +722,7 @@
                 }
               }
             ],
-            "description": "Сколько фраз выгрузить (до 1 000 000 на бесплатном ключе).",
+            "description": "Сколько фраз выгрузить (до 1 000 000 на бесплатном ключе API).",
             "metadata": [
               {
                 "name": "x-rb-type",
@@ -609,7 +807,7 @@
             "arity": {
               "minimum": 1
             },
-            "description": "Домен (domain.com, sub.domain.com) или 2-10 доменов конкурентов через пробел.",
+            "description": "Домен (domain.com, sub.domain.com) или домены конкурентов через пробел.",
             "metadata": [
               {
                 "name": "x-rb-type",
@@ -628,9 +826,1110 @@
         ]
       },
       {
-        "name": "stats",
-        "description": "Статистика базы данных: путь, размер, число строк. Работает, даже если базы ещё нет.\n\nExample: bukvarix stats --json",
+        "name": "serp",
+        "description": "Топ выдачи Москвы по фразе или пачке фраз из ClickHouse.\n\nДля одной фразы возвращает позиции доменов и сводку частотности\n(freq_msk_exact, freq_world, freq_world_exact, results_count). Для\nнескольких фраз или --input делает один батч-запрос в serp_domains;\nс --csv сохраняет плоскую таблицу (phrase, position, domain), напрямую\nсовместимую с `semkit read serp.csv cluster-serp`. Требует ClickHouse.\n\nExample: bukvarix serp \"растаможка авто\" --limit 10 --json",
         "options": [
+          {
+            "name": "--input",
+            "arguments": [
+              {
+                "name": "INPUT_PATH",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Файл со списком фраз (txt по строке или CSV с колонкой phrase; '-' — stdin) для батч-выгрузки.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "str"
+              },
+              {
+                "name": "x-rb-default",
+                "value": null
+              }
+            ]
+          },
+          {
+            "name": "--limit",
+            "arguments": [
+              {
+                "name": "LIMIT",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Максимальная позиция выдачи (1..11).",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "int"
+              },
+              {
+                "name": "x-rb-default",
+                "value": 11
+              }
+            ]
+          },
+          {
+            "name": "--csv",
+            "arguments": [
+              {
+                "name": "CSV_PATH",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Сохранить выгрузку в CSV (phrase, position, domain — совместимо с rb-semkit cluster-serp).",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "path"
+              },
+              {
+                "name": "x-rb-default",
+                "value": null
+              }
+            ]
+          },
+          {
+            "name": "--json",
+            "description": "Вывести результат в машиночитаемом формате JSON.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "boolean"
+              },
+              {
+                "name": "x-rb-default",
+                "value": false
+              }
+            ]
+          },
+          {
+            "name": "--quiet",
+            "description": "Подавить второстепенный вывод.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "boolean"
+              },
+              {
+                "name": "x-rb-default",
+                "value": false
+              }
+            ]
+          },
+          {
+            "name": "--verbose",
+            "description": "Вывести дополнительную диагностику.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "boolean"
+              },
+              {
+                "name": "x-rb-default",
+                "value": false
+              }
+            ]
+          }
+        ],
+        "arguments": [
+          {
+            "name": "phrases",
+            "required": false,
+            "arity": {
+              "minimum": 0
+            },
+            "description": "Одна фраза или несколько фраз для получения топа выдачи Москвы (ClickHouse).",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "str"
+              },
+              {
+                "name": "x-rb-default",
+                "value": null
+              },
+              {
+                "name": "x-rb-multiple",
+                "value": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "synonyms",
+        "description": "Поиск синонимов и переформулировок одного интента по перекрытию доменов в выдаче.\n\nБерёт топ-домены по исходной фразе из serp_domains и находит в serp_by_domain\nдругие фразы, которые делят с ней не меньше --min-hits доменов. Требует ClickHouse.\n\nExample: bukvarix synonyms \"растаможка авто\" --min-hits 3 --limit 20 --json",
+        "options": [
+          {
+            "name": "--min-hits",
+            "arguments": [
+              {
+                "name": "MIN_HITS",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Минимальное число общих доменов в топе выдачи.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "int"
+              },
+              {
+                "name": "x-rb-default",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "name": "--top-pos",
+            "arguments": [
+              {
+                "name": "TOP_POS",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Глубина топа выдачи для сравнения доменов.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "int"
+              },
+              {
+                "name": "x-rb-default",
+                "value": 10
+              }
+            ]
+          },
+          {
+            "name": "--limit",
+            "arguments": [
+              {
+                "name": "LIMIT",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Сколько синонимов вернуть.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "int"
+              },
+              {
+                "name": "x-rb-default",
+                "value": 30
+              }
+            ]
+          },
+          {
+            "name": "--csv",
+            "arguments": [
+              {
+                "name": "CSV_PATH",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Сохранить результаты в CSV вместо печати.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "path"
+              },
+              {
+                "name": "x-rb-default",
+                "value": null
+              }
+            ]
+          },
+          {
+            "name": "--json",
+            "description": "Вывести результат в машиночитаемом формате JSON.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "boolean"
+              },
+              {
+                "name": "x-rb-default",
+                "value": false
+              }
+            ]
+          },
+          {
+            "name": "--quiet",
+            "description": "Подавить второстепенный вывод.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "boolean"
+              },
+              {
+                "name": "x-rb-default",
+                "value": false
+              }
+            ]
+          },
+          {
+            "name": "--verbose",
+            "description": "Вывести дополнительную диагностику.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "boolean"
+              },
+              {
+                "name": "x-rb-default",
+                "value": false
+              }
+            ]
+          }
+        ],
+        "arguments": [
+          {
+            "name": "phrase",
+            "required": true,
+            "arity": {
+              "minimum": 1,
+              "maximum": 1
+            },
+            "description": "Исходная фраза для поиска синонимов по перекрытию выдачи.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "str"
+              },
+              {
+                "name": "x-rb-default",
+                "value": null
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "competitors",
+        "description": "Лидеры ниши (конкуренты) по срезу фраз или файлу запросов.\n\nСчитает для каждого домена охват фраз (phrases_count, share), среднюю\nпозицию (avg_position), попадания в топ-3 (top3_count) и суммарный спрос\nМосквы (total_freq_msk). Требует ClickHouse.\n\nExample: bukvarix competitors \"растаможка авто\" --top 20 --json",
+        "options": [
+          {
+            "name": "--input",
+            "arguments": [
+              {
+                "name": "INPUT_PATH",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Файл со списком фраз (txt или CSV с колонкой phrase; '-' — stdin).",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "str"
+              },
+              {
+                "name": "x-rb-default",
+                "value": null
+              }
+            ]
+          },
+          {
+            "name": "--top",
+            "arguments": [
+              {
+                "name": "TOP",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Сколько доменов-лидеров вернуть.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "int"
+              },
+              {
+                "name": "x-rb-default",
+                "value": 30
+              }
+            ]
+          },
+          {
+            "name": "--max-pos",
+            "arguments": [
+              {
+                "name": "MAX_POS",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Учитывать позиции выдачи не ниже этой.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "int"
+              },
+              {
+                "name": "x-rb-default",
+                "value": 10
+              }
+            ]
+          },
+          {
+            "name": "--scope",
+            "arguments": [
+              {
+                "name": "SCOPE",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Слой для подбора фраз по QUERY: serp | msk.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "str"
+              },
+              {
+                "name": "x-rb-default",
+                "value": "serp"
+              }
+            ]
+          },
+          {
+            "name": "--limit-phrases",
+            "arguments": [
+              {
+                "name": "LIMIT_PHRASES",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Сколько фраз взять по QUERY для анализа.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "int"
+              },
+              {
+                "name": "x-rb-default",
+                "value": 500
+              }
+            ]
+          },
+          {
+            "name": "--csv",
+            "arguments": [
+              {
+                "name": "CSV_PATH",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Сохранить результаты в CSV вместо печати.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "path"
+              },
+              {
+                "name": "x-rb-default",
+                "value": null
+              }
+            ]
+          },
+          {
+            "name": "--json",
+            "description": "Вывести результат в машиночитаемом формате JSON.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "boolean"
+              },
+              {
+                "name": "x-rb-default",
+                "value": false
+              }
+            ]
+          },
+          {
+            "name": "--quiet",
+            "description": "Подавить второстепенный вывод.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "boolean"
+              },
+              {
+                "name": "x-rb-default",
+                "value": false
+              }
+            ]
+          },
+          {
+            "name": "--verbose",
+            "description": "Вывести дополнительную диагностику.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "boolean"
+              },
+              {
+                "name": "x-rb-default",
+                "value": false
+              }
+            ]
+          }
+        ],
+        "arguments": [
+          {
+            "name": "query",
+            "required": false,
+            "arity": {
+              "minimum": 0,
+              "maximum": 1
+            },
+            "description": "Поисковый запрос для среза фраз (если не задан --input).",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "str"
+              },
+              {
+                "name": "x-rb-default",
+                "value": null
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "overlap",
+        "description": "Матрица попарного перекрытия доменов выдачи между фразами (проверка единства интента).\n\nИнтерпретация: > 0.5 — same_intent (одна страница), 0.2..0.5 — adjacent\n(смежные, перелинковка), < 0.2 — different (разные интенты). Требует ClickHouse.\n\nExample: bukvarix overlap \"растаможка авто\" \"калькулятор растаможки авто\" --json",
+        "options": [
+          {
+            "name": "--input",
+            "arguments": [
+              {
+                "name": "INPUT_PATH",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Файл со списком фраз (txt или CSV с колонкой phrase; '-' — stdin).",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "str"
+              },
+              {
+                "name": "x-rb-default",
+                "value": null
+              }
+            ]
+          },
+          {
+            "name": "--top-pos",
+            "arguments": [
+              {
+                "name": "TOP_POS",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Глубина топа выдачи для сравнения.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "int"
+              },
+              {
+                "name": "x-rb-default",
+                "value": 10
+              }
+            ]
+          },
+          {
+            "name": "--min-overlap",
+            "arguments": [
+              {
+                "name": "MIN_OVERLAP",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Порог доли перекрытия (0.0..1.0) для фильтрации пар.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "float"
+              },
+              {
+                "name": "x-rb-default",
+                "value": 0.0
+              }
+            ]
+          },
+          {
+            "name": "--json",
+            "description": "Вывести результат в машиночитаемом формате JSON.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "boolean"
+              },
+              {
+                "name": "x-rb-default",
+                "value": false
+              }
+            ]
+          },
+          {
+            "name": "--quiet",
+            "description": "Подавить второстепенный вывод.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "boolean"
+              },
+              {
+                "name": "x-rb-default",
+                "value": false
+              }
+            ]
+          },
+          {
+            "name": "--verbose",
+            "description": "Вывести дополнительную диагностику.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "boolean"
+              },
+              {
+                "name": "x-rb-default",
+                "value": false
+              }
+            ]
+          }
+        ],
+        "arguments": [
+          {
+            "name": "phrases",
+            "required": false,
+            "arity": {
+              "minimum": 0
+            },
+            "description": "Две или более фраз для проверки перекрытия выдачи.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "str"
+              },
+              {
+                "name": "x-rb-default",
+                "value": null
+              },
+              {
+                "name": "x-rb-multiple",
+                "value": true
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "expand",
+        "description": "Расширение семантики через общие фразы якорных конкурентов из выдачи.\n\nБерёт топ-домены по сиду (отфильтровывая энциклопедии и маркетплейсы),\nнаходит их общие фразы в serp_by_domain и ранжирует по спросу Москвы.\nТребует ClickHouse.\n\nExample: bukvarix expand \"растаможка авто\" --top-domains 8 --min-domain-hits 2 --limit 50 --json",
+        "options": [
+          {
+            "name": "--top-domains",
+            "arguments": [
+              {
+                "name": "TOP_DOMAINS",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Сколько якорных конкурентов взять из топа выдачи.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "int"
+              },
+              {
+                "name": "x-rb-default",
+                "value": 10
+              }
+            ]
+          },
+          {
+            "name": "--min-domain-hits",
+            "arguments": [
+              {
+                "name": "MIN_DOMAIN_HITS",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "У скольких якорных доменов должна встречаться фраза.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "int"
+              },
+              {
+                "name": "x-rb-default",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "name": "--top-pos",
+            "arguments": [
+              {
+                "name": "TOP_POS",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Глубина топа выдачи для поиска якорных доменов и фраз.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "int"
+              },
+              {
+                "name": "x-rb-default",
+                "value": 10
+              }
+            ]
+          },
+          {
+            "name": "--drop",
+            "arguments": [
+              {
+                "name": "DROP",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Слова для исключения через запятую (например 'бесплатно,скачать').",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "str"
+              },
+              {
+                "name": "x-rb-default",
+                "value": null
+              }
+            ]
+          },
+          {
+            "name": "--exclude-domains",
+            "arguments": [
+              {
+                "name": "EXCLUDE_DOMAINS",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Дополнительные домены для исключения из якорей через запятую.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "str"
+              },
+              {
+                "name": "x-rb-default",
+                "value": null
+              }
+            ]
+          },
+          {
+            "name": "--limit",
+            "arguments": [
+              {
+                "name": "LIMIT",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Сколько фраз вернуть.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "int"
+              },
+              {
+                "name": "x-rb-default",
+                "value": 200
+              }
+            ]
+          },
+          {
+            "name": "--csv",
+            "arguments": [
+              {
+                "name": "CSV_PATH",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Сохранить результаты в CSV вместо печати.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "path"
+              },
+              {
+                "name": "x-rb-default",
+                "value": null
+              }
+            ]
+          },
+          {
+            "name": "--json",
+            "description": "Вывести результат в машиночитаемом формате JSON.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "boolean"
+              },
+              {
+                "name": "x-rb-default",
+                "value": false
+              }
+            ]
+          },
+          {
+            "name": "--quiet",
+            "description": "Подавить второстепенный вывод.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "boolean"
+              },
+              {
+                "name": "x-rb-default",
+                "value": false
+              }
+            ]
+          },
+          {
+            "name": "--verbose",
+            "description": "Вывести дополнительную диагностику.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "boolean"
+              },
+              {
+                "name": "x-rb-default",
+                "value": false
+              }
+            ]
+          }
+        ],
+        "arguments": [
+          {
+            "name": "seed",
+            "required": true,
+            "arity": {
+              "minimum": 1,
+              "maximum": 1
+            },
+            "description": "Стартовая фраза (сид) для расширения семантики через конкурентов.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "str"
+              },
+              {
+                "name": "x-rb-default",
+                "value": null
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "lsi",
+        "description": "Тематические LSI-слова, биграммы и триграммы (TF-IDF) по фразам с общим топом выдачи.\n\nСобирает фразы, делящие топ-10 с исходным запросом, лемматизирует их через\nwords и взвешивает каждую лемму или n-грамму (--ngram 1|2|3) по глобальной\nчастоте в lemma_postings (отсекает общие слова вроде «купить/цена» и\nподнимает лексику ниши). Требует ClickHouse.\n\nExample: bukvarix lsi \"растаможка авто\" --ngram 2 --limit 25 --json",
+        "options": [
+          {
+            "name": "--min-hits",
+            "arguments": [
+              {
+                "name": "MIN_HITS",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Минимальное число общих доменов в топе для сбора связанных фраз.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "int"
+              },
+              {
+                "name": "x-rb-default",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "name": "--top-pos",
+            "arguments": [
+              {
+                "name": "TOP_POS",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Глубина топа выдачи для поиска связанных фраз.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "int"
+              },
+              {
+                "name": "x-rb-default",
+                "value": 10
+              }
+            ]
+          },
+          {
+            "name": "--limit",
+            "arguments": [
+              {
+                "name": "LIMIT",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Сколько LSI-лемм или n-грамм вернуть.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "int"
+              },
+              {
+                "name": "x-rb-default",
+                "value": 30
+              }
+            ]
+          },
+          {
+            "name": "--ngram",
+            "arguments": [
+              {
+                "name": "NGRAM",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Размер n-граммы: 1 (слова), 2 (биграммы), 3 (триграммы).",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "int"
+              },
+              {
+                "name": "x-rb-default",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "name": "--include-seed",
+            "description": "Включить в вывод леммы самой исходной фразы.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "boolean"
+              },
+              {
+                "name": "x-rb-default",
+                "value": false
+              }
+            ]
+          },
+          {
+            "name": "--csv",
+            "arguments": [
+              {
+                "name": "CSV_PATH",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Сохранить результаты в CSV вместо печати.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "path"
+              },
+              {
+                "name": "x-rb-default",
+                "value": null
+              }
+            ]
+          },
+          {
+            "name": "--json",
+            "description": "Вывести результат в машиночитаемом формате JSON.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "boolean"
+              },
+              {
+                "name": "x-rb-default",
+                "value": false
+              }
+            ]
+          },
+          {
+            "name": "--quiet",
+            "description": "Подавить второстепенный вывод.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "boolean"
+              },
+              {
+                "name": "x-rb-default",
+                "value": false
+              }
+            ]
+          },
+          {
+            "name": "--verbose",
+            "description": "Вывести дополнительную диагностику.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "boolean"
+              },
+              {
+                "name": "x-rb-default",
+                "value": false
+              }
+            ]
+          }
+        ],
+        "arguments": [
+          {
+            "name": "phrase",
+            "required": true,
+            "arity": {
+              "minimum": 1,
+              "maximum": 1
+            },
+            "description": "Исходная фраза для извлечения LSI-лемм по выдаче.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "str"
+              },
+              {
+                "name": "x-rb-default",
+                "value": null
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "stats",
+        "description": "Статистика базы данных: таблицы, размер, число строк.\n\nПоддерживает локальную DuckDB (--source local) и ClickHouse (--source clickhouse).\nВ режиме auto использует ClickHouse, если он настроен, иначе локальную DuckDB.\n\nExample: bukvarix stats --json",
+        "options": [
+          {
+            "name": "--source",
+            "arguments": [
+              {
+                "name": "SOURCE",
+                "required": true,
+                "arity": {
+                  "maximum": 1
+                }
+              }
+            ],
+            "description": "Источник данных: auto (ClickHouse если настроен, иначе local), clickhouse/ch, local.",
+            "metadata": [
+              {
+                "name": "x-rb-type",
+                "value": "str"
+              },
+              {
+                "name": "x-rb-default",
+                "value": "auto"
+              }
+            ]
+          },
           {
             "name": "--json",
             "description": "Вывести результат в машиночитаемом формате JSON.",
@@ -987,6 +2286,141 @@
                   {
                     "name": "x-rb-default",
                     "value": null
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "name": "set-clickhouse",
+            "description": "Сохранить адрес подключения к ClickHouse (пароль передаётся через BUKVARIX_CH_PASSWORD или keychain).\n\nЗаписывает секцию [clickhouse] в пользовательский config.toml; переменные\nокружения BUKVARIX_CH_URL / BUKVARIX_CH_DB / BUKVARIX_CH_USER имеют приоритет.\n\nExample: bukvarix db set-clickhouse http://clickhouse.example.com:8123 --db sem --user bukvarix",
+            "options": [
+              {
+                "name": "--db",
+                "arguments": [
+                  {
+                    "name": "DB",
+                    "required": true,
+                    "arity": {
+                      "maximum": 1
+                    }
+                  }
+                ],
+                "description": "Имя базы данных в ClickHouse.",
+                "metadata": [
+                  {
+                    "name": "x-rb-type",
+                    "value": "str"
+                  },
+                  {
+                    "name": "x-rb-default",
+                    "value": "sem"
+                  }
+                ]
+              },
+              {
+                "name": "--user",
+                "arguments": [
+                  {
+                    "name": "USER",
+                    "required": true,
+                    "arity": {
+                      "maximum": 1
+                    }
+                  }
+                ],
+                "description": "Имя пользователя ClickHouse.",
+                "metadata": [
+                  {
+                    "name": "x-rb-type",
+                    "value": "str"
+                  },
+                  {
+                    "name": "x-rb-default",
+                    "value": "bukvarix"
+                  }
+                ]
+              },
+              {
+                "name": "--json",
+                "description": "Вывести результат в машиночитаемом формате JSON.",
+                "metadata": [
+                  {
+                    "name": "x-rb-type",
+                    "value": "boolean"
+                  },
+                  {
+                    "name": "x-rb-default",
+                    "value": false
+                  }
+                ]
+              },
+              {
+                "name": "--quiet",
+                "description": "Подавить второстепенный вывод.",
+                "metadata": [
+                  {
+                    "name": "x-rb-type",
+                    "value": "boolean"
+                  },
+                  {
+                    "name": "x-rb-default",
+                    "value": false
+                  }
+                ]
+              }
+            ],
+            "arguments": [
+              {
+                "name": "url",
+                "required": true,
+                "arity": {
+                  "minimum": 1,
+                  "maximum": 1
+                },
+                "description": "HTTP URL сервера ClickHouse (например, http://clickhouse.example.com:8123).",
+                "metadata": [
+                  {
+                    "name": "x-rb-type",
+                    "value": "str"
+                  },
+                  {
+                    "name": "x-rb-default",
+                    "value": null
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "name": "clear-clickhouse",
+            "description": "Удалить сохранённый адрес ClickHouse из пользовательского конфига.\n\nВозвращает CLI в режим по умолчанию (локальная DuckDB), если переменная\nBUKVARIX_CH_URL не задана в окружении.\n\nExample: bukvarix db clear-clickhouse --json",
+            "options": [
+              {
+                "name": "--json",
+                "description": "Вывести результат в машиночитаемом формате JSON.",
+                "metadata": [
+                  {
+                    "name": "x-rb-type",
+                    "value": "boolean"
+                  },
+                  {
+                    "name": "x-rb-default",
+                    "value": false
+                  }
+                ]
+              },
+              {
+                "name": "--quiet",
+                "description": "Подавить второстепенный вывод.",
+                "metadata": [
+                  {
+                    "name": "x-rb-type",
+                    "value": "boolean"
+                  },
+                  {
+                    "name": "x-rb-default",
+                    "value": false
                   }
                 ]
               }

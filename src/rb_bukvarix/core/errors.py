@@ -283,3 +283,46 @@ class DatabaseTooNew(CliError):
             action=f"Run 'uv tool upgrade {_DIST}', then retry.",
             exit_code=6,
         )
+
+
+class ClickHouseNotConfigured(CliError):
+    """A ClickHouse-only command or `--source clickhouse` was requested without a configured ClickHouse URL."""
+
+    def __init__(self, detail: str | None = None) -> None:
+        msg = detail or "ClickHouse backend is not configured."
+        super().__init__(
+            "CLICKHOUSE_NOT_CONFIGURED",
+            msg,
+            action=f"Set BUKVARIX_CH_URL or run '{_CLI} db set-clickhouse <url>'.",
+            exit_code=1,
+        )
+
+
+class ClickHouseUnreachable(CliError):
+    """The configured ClickHouse server could not be reached or returned a server/query error."""
+
+    def __init__(self, reason: str, *, status: int | None = None) -> None:
+        msg = (
+            f"ClickHouse error (HTTP {status}): {reason}"
+            if status is not None
+            else f"Cannot reach ClickHouse: {reason}"
+        )
+        super().__init__(
+            "CLICKHOUSE_UNREACHABLE",
+            msg,
+            action="Check BUKVARIX_CH_URL and that the ClickHouse server is running and reachable.",
+            exit_code=5,
+        )
+        self.status = status
+
+
+class ClickHouseAuthError(CliError):
+    """ClickHouse rejected the configured username or password (HTTP 401/403)."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "CREDENTIALS_INVALID",
+            "ClickHouse rejected the credentials (HTTP 401/403).",
+            action="Check BUKVARIX_CH_USER and BUKVARIX_CH_PASSWORD (or keychain 'bukvarix:clickhouse').",
+            exit_code=3,
+        )

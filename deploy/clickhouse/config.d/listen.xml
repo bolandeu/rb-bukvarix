@@ -1,0 +1,4 @@
+<clickhouse>
+    <!-- Listen on all interfaces inside the container; host exposure is controlled by docker-compose ports -->
+    <listen_host>0.0.0.0</listen_host>
+</clickhouse>

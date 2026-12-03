@@ -12,6 +12,22 @@ from pathlib import Path
 import pytest
 
 from rb_bukvarix.core import db as bukvarix_db
+from rb_bukvarix.core import services as bukvarix_services
+
+
+@pytest.fixture(autouse=True)
+def _isolate_clickhouse(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never read the developer's live ClickHouse env vars or ~/.config/bukvarix/config.toml in tests."""
+    for var in (
+        "BUKVARIX_CH_URL",
+        "BUKVARIX_CH_DB",
+        "BUKVARIX_CH_USER",
+        "BUKVARIX_CH_PASSWORD",
+        "BUKVARIX_CH_TIMEOUT",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(bukvarix_services, "user_config_path", lambda: tmp_path / "isolated_config.toml")
+
 
 # Typer reads these once, at import, and then forces terminal output — what a CI runner sets.
 CI_ENV = {"GITHUB_ACTIONS": "true", "FORCE_COLOR": "1", "PY_COLORS": "1"}

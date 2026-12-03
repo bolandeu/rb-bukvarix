@@ -7,13 +7,12 @@ from pathlib import Path
 import typer
 
 from .. import output
-from ..core import api, services
+from ..core import api, backend, ch, services
 from ..core.db import search as db_search
 from ..core.db import search_smart
 from ..core.errors import InvalidArguments
 
 _MODES = {"contains", "words", "prefix", "exact", "query", "scan"}
-_SOURCES = {"local", "api"}
 # rows taken from the API per search: it returns phrases shortest first, not by frequency,
 # so a few hundred rows hold the phrase itself and its close variants
 _API_MIN_FETCH = 200
@@ -30,10 +29,23 @@ def search(
     ),
     limit: int = typer.Option(20, "--limit", help="Сколько похожих фраз вернуть."),
     source: str = typer.Option(
-        "local",
+        "auto",
         "--source",
-        help="local — локальная база (Москва, freq_msk_exact) | api — веб-API Bukvarix (весь мир, freq_world_exact/freq_world_broad, нужна сеть)",
+        help="auto (ClickHouse если настроен, иначе local) | clickhouse/ch | local (DuckDB, Москва) | api (веб-API, весь мир)",
     ),
+    scope: str = typer.Option(
+        "msk",
+        "--scope",
+        help="Слой поиска в ClickHouse: msk (горячий слой Москвы) | serp (фразы с выдачей) | world (полная база 1.94B).",
+    ),
+    sort: str = typer.Option(
+        "msk",
+        "--sort",
+        help="Сортировка в ClickHouse: msk (freq_msk_exact) | world (freq_world) | exact (freq_world_exact).",
+    ),
+    min_freq: int = typer.Option(0, "--min-freq", help="Минимальная частотность Москвы (только ClickHouse)."),
+    min_world: int = typer.Option(0, "--min-world", help="Минимальная мировая частотность (только ClickHouse)."),
+    has_serp: bool = typer.Option(False, "--has-serp", help="Только фразы с сохранённой выдачей (только ClickHouse)."),
     csv_path: Path | None = typer.Option(None, "--csv", help="Сохранить результаты в CSV вместо печати"),
     json_output: bool = output.JsonOption,
     quiet: bool = output.QuietOption,
@@ -41,36 +53,38 @@ def search(
 ) -> None:
     """Поиск фраз. По умолчанию: частотность самой фразы + список похожих
     фраз в глубину (порядок слов и словоформы не важны) — один вызов,
-    как ввод в Wordstat. Явный --mode для более узкого/буквального контроля:
+    как ввод в Wordstat.
 
-    --mode contains: буквальная подстрока, порядок слов важен
-    --mode words: все слова присутствуют, порядок не важен (без лемм)
-    --mode prefix: фраза начинается с QUERY
-    --mode exact: только единственная каноническая фраза (после дедупа перестановок)
-    --mode query: буквальные операторы +слово/-слово (без лемм)
-      например "+в москве -недорого"
-    --mode scan: то же, что дефолт, но полным сканом без индекса лемм
-      (медленно; ищет по подстроке — для сверки с индексом)
+    --source auto (по умолчанию) использует ClickHouse, если он настроен,
+    иначе локальную DuckDB. Для ClickHouse доступны --scope (msk|serp|world),
+    --sort (msk|world|exact), --min-freq, --min-world и --has-serp.
 
-    --source api: те же поля ответа, но данные веб-API Bukvarix по региону
-    «Весь мир» (region "world", source "bukvarix-api"): freq_world_exact —
-    точная частотность, freq_world_broad — широкая. Операторы — синтаксис
-    API (+слово, -слово, !слово). API отдаёт фразы от коротких к длинным,
-    поэтому берутся первые max(--limit, 200) строк (fetched) и сортируются
-    по точной частотности; total_count — полное число фраз в API,
-    truncated — взяты не все, total_freq_sum — null. Без --mode.
-    Ключ — BUKVARIX_API_KEY, без него бесплатный 'free'.
+    Явный --mode (только для --source local) даёт узкий буквальный контроль:
+    contains | words | prefix | exact | query | scan.
+
+    --source api: данные веб-API Bukvarix по региону «Весь мир»
+    (region "world", source "bukvarix-api"): freq_world_exact и freq_world_broad.
 
     Example: {cli} search "растаможка авто" --limit 10 --json
     """
     if mode is not None and mode not in _MODES:
         raise InvalidArguments(f"Invalid --mode: {mode!r}. Use {'|'.join(sorted(_MODES))}.")
-    if source not in _SOURCES:
-        raise InvalidArguments(f"Invalid --source: {source!r}. Use local|api.")
-    if source == "api":
+
+    ch_only_used = scope != "msk" or sort != "msk" or min_freq > 0 or min_world > 0 or has_serp
+    resolved = backend.resolve_source(
+        source,
+        require_clickhouse=ch_only_used,
+        reason="Flags --scope world|serp, --sort world|exact, --min-freq, --min-world and --has-serp require ClickHouse.",
+    )
+    if resolved == "api":
         if mode is not None:
             raise InvalidArguments("--mode works only with --source local.")
         _search_api(ctx, query, limit, csv_path)
+        return
+    if resolved == "clickhouse":
+        if mode is not None:
+            raise InvalidArguments("--mode works only with --source local.")
+        _search_clickhouse(ctx, query, limit, scope, sort, min_freq, min_world, has_serp, csv_path)
         return
 
     db_path = services.resolve_db_path()
@@ -143,6 +157,52 @@ def _search_api(ctx: typer.Context, query: str, limit: int, csv_path: Path | Non
         "fetched": len(rows),
         "truncated": total_count > len(rows),
         "engine": "api",
+        "elapsed_seconds": elapsed,
+    }
+    output.emit_success(ctx, payload, render_human=output.human.render_search)
+
+
+def _search_clickhouse(
+    ctx: typer.Context,
+    query: str,
+    limit: int,
+    scope: str,
+    sort: str,
+    min_freq: int,
+    min_world: int,
+    has_serp: bool,
+    csv_path: Path | None,
+) -> None:
+    client = backend.clickhouse_client()
+    t0 = time.perf_counter()
+    data = client.search(
+        query,
+        limit=limit,
+        scope=scope,
+        sort=sort,
+        min_freq=min_freq,
+        min_world=min_world,
+        has_serp=has_serp,
+    )
+    elapsed = time.perf_counter() - t0
+    results = data["results"]
+
+    if csv_path:
+        default_fields = ["phrase", "freq_msk_exact", "freq_world", "freq_world_exact"]
+        _save_csv(ctx, query, csv_path, results, default_fields, elapsed)
+        return
+
+    payload = {
+        "query": query,
+        "mode": "default",
+        "source": ch.SOURCE_NAME,
+        "scope": scope,
+        "sort": sort,
+        "results": results,
+        "self": data["self"],
+        "total_count": data["total_count"],
+        "total_freq_sum": data["total_freq_sum"],
+        "engine": data["engine"],
         "elapsed_seconds": elapsed,
     }
     output.emit_success(ctx, payload, render_human=output.human.render_search)

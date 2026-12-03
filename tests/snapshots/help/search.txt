@@ -2,26 +2,17 @@
  Usage: bukvarix search [OPTIONS] {query}
 
  Поиск фраз. По умолчанию: частотность самой фразы + список похожих фраз в глубину (порядок слов и
- словоформы не важны) — один вызов, как ввод в Wordstat. Явный --mode для более узкого/буквального
- контроля:
+ словоформы не важны) — один вызов, как ввод в Wordstat.
 
- --mode contains: буквальная подстрока, порядок слов важен
- --mode words: все слова присутствуют, порядок не важен (без лемм)
- --mode prefix: фраза начинается с QUERY
- --mode exact: только единственная каноническая фраза (после дедупа перестановок)
- --mode query: буквальные операторы +слово/-слово (без лемм)
-   например "+в москве -недорого"
- --mode scan: то же, что дефолт, но полным сканом без индекса лемм
-   (медленно; ищет по подстроке — для сверки с индексом)
+ --source auto (по умолчанию) использует ClickHouse, если он настроен,
+ иначе локальную DuckDB. Для ClickHouse доступны --scope (msk|serp|world),
+ --sort (msk|world|exact), --min-freq, --min-world и --has-serp.
 
- --source api: те же поля ответа, но данные веб-API Bukvarix по региону
- «Весь мир» (region "world", source "bukvarix-api"): freq_world_exact —
- точная частотность, freq_world_broad — широкая. Операторы — синтаксис
- API (+слово, -слово, !слово). API отдаёт фразы от коротких к длинным,
- поэтому берутся первые max(--limit, 200) строк (fetched) и сортируются
- по точной частотности; total_count — полное число фраз в API,
- truncated — взяты не все, total_freq_sum — null. Без --mode.
- Ключ — BUKVARIX_API_KEY, без него бесплатный 'free'.
+ Явный --mode (только для --source local) даёт узкий буквальный контроль:
+ contains | words | prefix | exact | query | scan.
+
+ --source api: данные веб-API Bukvarix по региону «Весь мир»
+ (region "world", source "bukvarix-api"): freq_world_exact и freq_world_broad.
 
  Example: bukvarix search "растаможка авто" --limit 10 --json
 
@@ -29,17 +20,26 @@
 │ *    query      <str>  Фраза; +слово — обязательное, -слово — исключить. [required]              │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Options ────────────────────────────────────────────────────────────────────────────────────────╮
-│ --mode           <str>   без флага — умный дефолт (self + похожие фразы, порядок/форма слов не   │
-│                          важны, как в Wordstat) | contains | words | prefix | exact | query |    │
-│                          scan                                                                    │
-│ --limit          <int>   Сколько похожих фраз вернуть. [default: 20]                             │
-│ --source         <str>   local — локальная база (Москва, freq_msk_exact) | api — веб-API         │
-│                          Bukvarix (весь мир, freq_world_exact/freq_world_broad, нужна сеть)      │
-│                          [default: local]                                                        │
-│ --csv            <path>  Сохранить результаты в CSV вместо печати                                │
-│ --json                   Вывести результат в машиночитаемом формате JSON.                        │
-│ --quiet                  Подавить второстепенный вывод.                                          │
-│ --verbose                Вывести дополнительную диагностику.                                     │
-│ --help                   Show this message and exit.                                             │
+│ --mode             <str>   без флага — умный дефолт (self + похожие фразы, порядок/форма слов не │
+│                            важны, как в Wordstat) | contains | words | prefix | exact | query |  │
+│                            scan                                                                  │
+│ --limit            <int>   Сколько похожих фраз вернуть. [default: 20]                           │
+│ --source           <str>   auto (ClickHouse если настроен, иначе local) | clickhouse/ch | local  │
+│                            (DuckDB, Москва) | api (веб-API, весь мир)                            │
+│                            [default: auto]                                                       │
+│ --scope            <str>   Слой поиска в ClickHouse: msk (горячий слой Москвы) | serp (фразы с   │
+│                            выдачей) | world (полная база 1.94B).                                 │
+│                            [default: msk]                                                        │
+│ --sort             <str>   Сортировка в ClickHouse: msk (freq_msk_exact) | world (freq_world) |  │
+│                            exact (freq_world_exact).                                             │
+│                            [default: msk]                                                        │
+│ --min-freq         <int>   Минимальная частотность Москвы (только ClickHouse). [default: 0]      │
+│ --min-world        <int>   Минимальная мировая частотность (только ClickHouse). [default: 0]     │
+│ --has-serp                 Только фразы с сохранённой выдачей (только ClickHouse).               │
+│ --csv              <path>  Сохранить результаты в CSV вместо печати                              │
+│ --json                     Вывести результат в машиночитаемом формате JSON.                      │
+│ --quiet                    Подавить второстепенный вывод.                                        │
+│ --verbose                  Вывести дополнительную диагностику.                                   │
+│ --help                     Show this message and exit.                                           │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 

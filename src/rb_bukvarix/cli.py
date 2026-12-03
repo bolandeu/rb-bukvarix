@@ -7,7 +7,7 @@ from __future__ import annotations
 import typer
 
 from . import output
-from .commands import auth, db, doctor, freq, search, site, stats
+from .commands import auth, competitors, db, doctor, expand, freq, lsi, overlap, search, serp, site, stats, synonyms
 from .core.version import DEV_VERSION, cli_name, installed_version, optional_module, package_summary
 
 _PACKAGE_NAME = __name__.split(".")[0]
@@ -30,6 +30,12 @@ app.command(name="doctor")(doctor.doctor)
 app.command(name="search")(search.search)
 app.command(name="freq")(freq.freq)
 app.command(name="site")(site.site)
+app.command(name="serp")(serp.serp)
+app.command(name="synonyms")(synonyms.synonyms)
+app.command(name="competitors")(competitors.competitors)
+app.command(name="overlap")(overlap.overlap)
+app.command(name="expand")(expand.expand)
+app.command(name="lsi")(lsi.lsi)
 app.command(name="stats")(stats.stats)
 for part in PARTS:
     if module := optional_module(f"{_PACKAGE_NAME}.commands.{part}"):

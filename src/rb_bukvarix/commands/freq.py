@@ -7,7 +7,7 @@ from pathlib import Path
 import typer
 
 from .. import output
-from ..core import api, services
+from ..core import api, backend, ch, services
 from ..core.db import REGION, SOURCE, data_date, freq_batch
 from ..core.errors import InvalidArguments
 
@@ -31,9 +31,9 @@ def freq(
         None, "--input", help="Файл с фразами, по одной на строку; '-' — читать из stdin. Добавляется к аргументам."
     ),
     source: str = typer.Option(
-        "local",
+        "auto",
         "--source",
-        help="local — локальная база (Москва, freq_msk_exact) | api — веб-API Bukvarix (весь мир, freq_world_exact/freq_world_broad, нужна сеть)",
+        help="auto (ClickHouse если настроен, иначе local) | clickhouse/ch | local (DuckDB, Москва) | api (веб-API, весь мир)",
     ),
     json_output: bool = output.JsonOption,
     quiet: bool = output.QuietOption,
@@ -41,10 +41,13 @@ def freq(
 ) -> None:
     """Точная частотность фраз (порядок слов не важен) — одной или пачкой.
 
-    Ответ всегда один: results по фразе на каждый вход, в порядке ввода, плюс
-    источник (source), регион (region, 213 = Москва) и дата данных (data_date;
-    null — база импортирована до того, как дату начали сохранять). Фразы нет
-    в базе — freq_msk_exact 0 и matched_via null, не ошибка.
+    В режиме --source auto использует ClickHouse (если настроен), иначе
+    локальную DuckDB. В ClickHouse возвращает сразу freq_msk_exact,
+    freq_world, freq_world_exact, has_serp и results одним батч-запросом.
+
+    В локальной DuckDB ответ содержит results в порядке ввода, источник
+    (source), регион (region, 213 = Москва) и дату данных (data_date). Фразы
+    нет в базе — freq_msk_exact 0 и matched_via null, не ошибка.
 
     --source api: тот же конверт, но по веб-API Bukvarix, регион «Весь мир»
     (region "world", source "bukvarix-api", data_date null — данные живые):
@@ -54,14 +57,16 @@ def freq(
 
     Example: {cli} freq "доставка грузов из китая" "доставка из китая" --json
     """
-    if source not in ("local", "api"):
-        raise InvalidArguments(f"Invalid --source: {source!r}. Use local|api.")
+    resolved = backend.resolve_source(source)
     phrases = [*(queries or []), *(_read_phrases(input_path) if input_path else [])]
     phrases = [p.strip() for p in phrases if p.strip()]
     if not phrases:
         raise InvalidArguments("No phrases given: pass them as arguments or via --input <file|->.")
-    if source == "api":
+    if resolved == "api":
         _freq_api(ctx, phrases)
+        return
+    if resolved == "clickhouse":
+        _freq_clickhouse(ctx, phrases)
         return
 
     db_path = services.resolve_db_path()
@@ -111,6 +116,35 @@ def _freq_api(ctx: typer.Context, phrases: list[str]) -> None:
         "region": api.REGION_WORLD,
         "source": api.SOURCE,
         "data_date": None,
+        "results": results,
+        "elapsed_seconds": time.perf_counter() - t0,
+    }
+    output.emit_success(ctx, payload, render_human=output.human.render_freq)
+
+
+def _freq_clickhouse(ctx: typer.Context, phrases: list[str]) -> None:
+    client = backend.clickhouse_client()
+    t0 = time.perf_counter()
+    found = client.freq_batch(phrases)
+    results = [
+        {
+            "query": q,
+            "phrase": hit["phrase"] if hit else None,
+            "freq_msk_exact": hit["freq_msk_exact"] if hit else 0,
+            "freq_world": hit["freq_world"] if hit else 0,
+            "freq_world_exact": hit["freq_world_exact"] if hit else 0,
+            "has_serp": hit["has_serp"] if hit else False,
+            "results": hit["results"] if hit else 0,
+            "matched_via": hit["matched_via"] if hit else None,
+        }
+        for q in phrases
+        for hit in [found[q]]
+    ]
+    payload = {
+        "count": len(results),
+        "region": "213+world",
+        "source": ch.SOURCE_NAME,
+        "data_date": client.data_date(),
         "results": results,
         "elapsed_seconds": time.perf_counter() - t0,
     }
