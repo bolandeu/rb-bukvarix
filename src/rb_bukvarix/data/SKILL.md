@@ -36,10 +36,8 @@ updates it. Do not run from source unless asked to develop the CLI.
 
 - **`--json` on every command.** Parse stdout; never scrape human output.
   stdout is data only, stderr is diagnostics/progress.
-- **Not project-aware for querying.** `search`/`freq`/`stats`/`db ...` work
-  from any directory against one machine-wide database — no `init` needed.
-  (`init`/`status`/`config` exist for parity with this CLI's sibling tools
-  but hold no data bukvarix's own commands read.)
+- **Not project-scoped.** Commands work from any directory against the
+  machine-wide ClickHouse or local DuckDB database — no project init needed.
 - **The database is a separate resource from the CLI.** `search`/`freq`
   fail with `DATABASE_NOT_READY` (exit 1) if it hasn't been built yet —
   `stats --json` always works and reports `keywords_rows: 0` in that case.

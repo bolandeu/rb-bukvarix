@@ -39,10 +39,6 @@ def invoke_json(*args: str, **kwargs) -> tuple[int, dict]:
     return result.exit_code, json.loads(result.stdout)
 
 
-def init(tmp_path: Path, name: str = "demo") -> None:
-    assert invoke("--project", str(tmp_path), "init", "--name", name).exit_code == 0
-
-
 @pytest.fixture(autouse=True)
 def no_real_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Every test gets an isolated (initially missing) db path — never the
@@ -106,7 +102,7 @@ def test_bare_invocation_shows_help_and_exits_zero() -> None:
     assert "Usage:" in result.output
 
 
-@pytest.mark.parametrize("group", ["config", "skill", "auth", "db"])
+@pytest.mark.parametrize("group", ["skill", "auth", "db"])
 def test_bare_group_shows_help_and_exits_zero(group: str) -> None:
     result = invoke(group)
     assert result.exit_code == 0
@@ -114,59 +110,11 @@ def test_bare_group_shows_help_and_exits_zero(group: str) -> None:
     assert "Missing command" not in result.output
 
 
-# --- init / status / config (generic project scaffolding) ------------------
-
-
-def test_init_and_status(tmp_path: Path) -> None:
-    init(tmp_path)
-    code, payload = invoke_json("--project", str(tmp_path), "status")
-    assert code == 0
-    assert payload["ok"] is True
-    assert payload["project"] == "demo"
-
-
-def test_status_without_init_fails(tmp_path: Path) -> None:
-    code, payload = invoke_json("--project", str(tmp_path), "status")
-    assert code == 4
-    assert payload["ok"] is False
-    assert payload["error"]["code"] == "PROJECT_NOT_INITIALIZED"
-    assert "init" in payload["error"]["action"]
-
-
-def test_config_get_set_round_trip(tmp_path: Path) -> None:
-    init(tmp_path)
-    assert invoke("--project", str(tmp_path), "config", "set", "provider.name", "custom").exit_code == 0
-    code, payload = invoke_json("--project", str(tmp_path), "config", "get", "provider.name")
-    assert code == 0
-    assert payload["value"] == "custom"
-
-
-def test_min_version_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # Pin the installed version: an untagged checkout builds as 0.0.0, which the gate skips.
-    monkeypatch.setattr(services, "installed_version", lambda: "1.0.0")
-    init(tmp_path)
-    assert invoke("--project", str(tmp_path), "config", "set", "cli.min_version", "99.0.0").exit_code == 0
-
-    code, payload = invoke_json("--project", str(tmp_path), "status")
-    assert code == 6
-    assert payload["error"]["code"] == "CLI_TOO_OLD"
-
-    monkeypatch.setattr(services, "installed_version", lambda: "99.0.0")
-    code, _ = invoke_json("--project", str(tmp_path), "status")
-    assert code == 0
-
-
-def test_init_help_names_the_project_folder_by_the_package() -> None:
-    result = invoke("init", "--help")
-    assert result.exit_code == 0
-    assert ".bukvarix/config.toml" in result.output
-
-
 # --- doctor ------------------------------------------------------------------
 
 
-def test_doctor_reports_missing_database(tmp_path: Path) -> None:
-    code, payload = invoke_json("--project", str(tmp_path), "doctor")
+def test_doctor_reports_missing_database() -> None:
+    code, payload = invoke_json("doctor")
     assert code == 0
     db_ready = next(c for c in payload["checks"] if c["name"] == "db_ready")
     assert db_ready["ok"] is False
@@ -334,9 +282,9 @@ def test_usage_error_without_json_stays_on_stderr() -> None:
     assert "--no-such-option" in plain(result.stderr)
 
 
-def test_human_error_goes_to_stderr(tmp_path: Path) -> None:
-    result = invoke("--project", str(tmp_path), "status")
-    assert result.exit_code == 4
+def test_human_error_goes_to_stderr() -> None:
+    result = invoke("freq", "растаможка авто")
+    assert result.exit_code == 1
     assert result.stdout == ""
     assert "Error:" in result.stderr
 

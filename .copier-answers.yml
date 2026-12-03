@@ -12,7 +12,7 @@ include_auth: false
 include_contracts: true
 include_db: false
 include_describe: true
-include_project: true
+include_project: false
 include_providers: false
 include_skill: true
 install_homeserver_users: rbtools
